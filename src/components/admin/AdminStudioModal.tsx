@@ -12,6 +12,7 @@ import {
   ArrowLeft,
   Award,
   Box,
+  Camera,
   CheckCircle2,
   Database,
   Download,
@@ -34,6 +35,7 @@ import {
   Settings,
   ShieldCheck,
   Sparkles,
+  Tag,
   Trash2,
   Upload,
   X,
@@ -48,6 +50,10 @@ import {
   compileCadFileToGlbBlob,
   getFileExtensionLower,
 } from '../../utils/cadCacheService';
+import {
+  captureCadFilePreviewBlob,
+  getPreviewFileName,
+} from '../../utils/cadSnapshotGenerator';
 import { optimizeVideoForHero } from '../../utils/videoOptimizer';
 import {
   isSafeEmail,
@@ -61,13 +67,18 @@ import {
   formatWhatsAppDisplay,
   normalizeWhatsAppNumber,
 } from '../../utils/whatsapp';
-import { DEFAULT_SECTION_COPY } from '../../data/catalogData';
+import {
+  DEFAULT_SECTION_COPY,
+  getCategoryLabel,
+  resolveCatalogCategories,
+} from '../../data/catalogData';
 import { HeroVideoShowcase } from '../viewers/HeroVideoShowcase';
 import { TrainingTracksEditor } from './TrainingTracksEditor';
+import { CategoryManagerPanel } from './CategoryManagerPanel';
 import type {
   BrandConfig,
   CadModelType,
-  CatalogCategory,
+  CatalogCategoryItem,
   CatalogProject,
   CertificationTrack,
   CustomCadFile,
@@ -88,21 +99,14 @@ const MODEL_PRESETS: Array<{ value: CadModelType; label: string }> = [
   { value: 'industrial-valve', label: 'Válvula Industrial DN80' },
 ];
 
-const CATEGORY_BADGES: Record<Exclude<CatalogCategory, 'all'>, string> = {
-  mecanico: 'Modelado Mecánico',
-  planimetria: 'Planimetría & GD&T',
-  ensambles: 'Ensambles & Cinemática',
-  superficies: 'Chapa & Superficies',
-};
-
-function createEmptyProject(): CatalogProject {
+function createEmptyProject(defaultCategory = 'mecanico'): CatalogProject {
   const id = `cadco-${Date.now()}`;
   return {
     id,
     code: 'CADCO-NEW-01',
     title: 'Nuevo Proyecto CAD',
     subtitle: 'Descripción corta del componente o ensamble',
-    category: 'mecanico',
+    category: defaultCategory,
     featured: false,
     quickSummary: 'Resumen técnico rápido visible en la tarjeta del catálogo.',
     description: 'Descripción técnica completa del proyecto, requerimientos y entregables.',
@@ -156,6 +160,7 @@ export const AdminStudioModal: React.FC = () => {
   const addCertificate = useCatalogStore((s) => s.addCertificate);
   const updateCertificate = useCatalogStore((s) => s.updateCertificate);
   const deleteCertificate = useCatalogStore((s) => s.deleteCertificate);
+  const updateBrandConfig = useCatalogStore((s) => s.updateBrandConfig);
   const saveBrandAndTraining = useCatalogStore((s) => s.saveBrandAndTraining);
   const importSnapshot = useCatalogStore((s) => s.importSnapshot);
   const resetToDefaults = useCatalogStore((s) => s.resetToDefaults);
@@ -182,6 +187,9 @@ export const AdminStudioModal: React.FC = () => {
   const [videoProgress, setVideoProgress] = useState<number | null>(null);
   const [isOptimizingCad, setIsOptimizingCad] = useState(false);
   const [cadOptimizeStatus, setCadOptimizeStatus] = useState<string | null>(null);
+  const [isCapturingPreview, setIsCapturingPreview] = useState(false);
+  const [batchPreviewProgress, setBatchPreviewProgress] = useState<string | null>(null);
+  const [showCategoryManager, setShowCategoryManager] = useState(false);
   const [newSkillInput, setNewSkillInput] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -311,6 +319,16 @@ export const AdminStudioModal: React.FC = () => {
     }
   }, [isAdminOpen, brandConfig, trainingTracks, isBrandDirty]);
 
+  const catalogCategories = useMemo(
+    () => resolveCatalogCategories(brandConfig.catalogCategories),
+    [brandConfig.catalogCategories]
+  );
+
+  const projectsMissingPreview = useMemo(
+    () => projects.filter((p) => p.customCadFile && !p.customCadFile.previewImageUrl),
+    [projects]
+  );
+
   const filteredProjects = useMemo(() => {
     const q = projectFilter.trim().toLowerCase();
     if (!q) return projects;
@@ -318,9 +336,15 @@ export const AdminStudioModal: React.FC = () => {
       (p) =>
         p.title.toLowerCase().includes(q) ||
         p.code.toLowerCase().includes(q) ||
-        p.category.toLowerCase().includes(q)
+        p.category.toLowerCase().includes(q) ||
+        getCategoryLabel(p.category, catalogCategories).toLowerCase().includes(q)
     );
-  }, [projects, projectFilter]);
+  }, [projects, projectFilter, catalogCategories]);
+
+  const handleSaveCatalogCategories = async (next: CatalogCategoryItem[]) => {
+    await updateBrandConfig({ catalogCategories: next });
+    setDraftBrand((prev) => ({ ...prev, catalogCategories: next }));
+  };
 
   const notifySuccess = (msg: string) => {
     setSaveError(null);
@@ -484,6 +508,95 @@ export const AdminStudioModal: React.FC = () => {
     }
   };
 
+  const captureAndUploadCadPreview = async (
+    cadFile: CustomCadFile,
+    onStage?: (stage: string) => void
+  ): Promise<string | null> => {
+    const blob = await captureCadFilePreviewBlob(cadFile, onStage);
+    if (!blob) return null;
+    const publicUrl = await uploadBlobToSupabaseStorage(
+      blob,
+      'previews',
+      getPreviewFileName(cadFile.name)
+    );
+    if (publicUrl) return publicUrl;
+    return await new Promise<string | null>((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : null);
+      reader.onerror = () => resolve(null);
+      reader.readAsDataURL(blob);
+    });
+  };
+
+  const handleCaptureProjectPreview = async () => {
+    if (!editingProject?.customCadFile || isCapturingPreview) return;
+    setIsCapturingPreview(true);
+    setCadOptimizeStatus('Generando portada 3D…');
+    try {
+      const previewUrl = await captureAndUploadCadPreview(
+        editingProject.customCadFile,
+        (stage) => setCadOptimizeStatus(stage)
+      );
+      if (!previewUrl) {
+        notifyError('No se pudo capturar la imagen del modelo 3D.');
+        return;
+      }
+      setEditingProject((prev) =>
+        prev?.customCadFile
+          ? {
+              ...prev,
+              customCadFile: {
+                ...prev.customCadFile,
+                previewImageUrl: previewUrl,
+              },
+            }
+          : prev
+      );
+      notifySuccess('Portada 3D capturada. Guarda cambios para publicarla a los clientes.');
+    } catch (err) {
+      notifyError(err instanceof Error ? err.message : 'Error al capturar la portada 3D.');
+    } finally {
+      setIsCapturingPreview(false);
+      setCadOptimizeStatus(null);
+    }
+  };
+
+  const handleGenerateAllMissingPreviews = async () => {
+    if (batchPreviewProgress || projectsMissingPreview.length === 0) return;
+    let successCount = 0;
+    const targets = [...projectsMissingPreview];
+    try {
+      for (let i = 0; i < targets.length; i++) {
+        const proj = targets[i];
+        if (!proj.customCadFile) continue;
+        setBatchPreviewProgress(`Generando portada ${i + 1}/${targets.length} (${proj.code})…`);
+        const previewUrl = await captureAndUploadCadPreview(proj.customCadFile);
+        if (!previewUrl) continue;
+        await updateProject({
+          ...proj,
+          customCadFile: {
+            ...proj.customCadFile,
+            previewImageUrl: previewUrl,
+          },
+        });
+        successCount++;
+      }
+      if (successCount > 0) {
+        notifySuccess(
+          `${successCount} portada(s) 3D generadas y publicadas en la base de datos.`
+        );
+      } else {
+        notifyError('No se pudo generar ninguna portada 3D.');
+      }
+    } catch (err) {
+      notifyError(
+        err instanceof Error ? err.message : 'Error al generar portadas 3D.'
+      );
+    } finally {
+      setBatchPreviewProgress(null);
+    }
+  };
+
   const handleProjectCadUpload = async (file: File | undefined) => {
     if (!file || !editingProject) return;
     const cadFile = await processCadFileUpload(file);
@@ -492,7 +605,32 @@ export const AdminStudioModal: React.FC = () => {
       ...editingProject,
       customCadFile: cadFile,
     });
-    notifySuccess(`Archivo 3D "${file.name}" adjuntado al proyecto.`);
+    notifySuccess(`Archivo 3D "${file.name}" adjuntado. Capturando portada 3D…`);
+    // Automatically capture studio-lit 3D cover thumbnail for the uploaded CAD model
+    setIsCapturingPreview(true);
+    setCadOptimizeStatus('Capturando portada 3D automática…');
+    try {
+      const previewUrl = await captureAndUploadCadPreview(cadFile, (stage) =>
+        setCadOptimizeStatus(stage)
+      );
+      if (previewUrl) {
+        setEditingProject((prev) =>
+          prev?.customCadFile
+            ? {
+                ...prev,
+                customCadFile: {
+                  ...prev.customCadFile,
+                  previewImageUrl: previewUrl,
+                },
+              }
+            : prev
+        );
+        notifySuccess('Portada 3D generada automáticamente.');
+      }
+    } finally {
+      setIsCapturingPreview(false);
+      setCadOptimizeStatus(null);
+    }
   };
 
   const handleHeroCadUpload = async (file: File | undefined) => {
@@ -983,8 +1121,8 @@ export const AdminStudioModal: React.FC = () => {
                       transition={{ duration: 0.16 }}
                       className="mx-auto max-w-5xl space-y-5"
                     >
-                      <div className="flex flex-col justify-between gap-3 rounded-2xl border border-white/10 bg-[#0b0e13]/90 p-4 sm:flex-row sm:items-center">
-                        <div className="relative flex-1 sm:max-w-xs">
+                      <div className="flex flex-col justify-between gap-3 rounded-2xl border border-white/10 bg-[#0b0e13]/90 p-4 lg:flex-row lg:items-center">
+                        <div className="relative flex-1 lg:max-w-xs">
                           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
                           <input
                             type="search"
@@ -996,18 +1134,59 @@ export const AdminStudioModal: React.FC = () => {
                             className="cadco-input w-full py-2 pr-3 pl-9 text-xs"
                           />
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSaveError(null);
-                            setEditingProject(createEmptyProject());
-                          }}
-                          className="cadco-btn-primary px-4 py-2.5 text-xs"
-                        >
-                          <FolderPlus className="h-4 w-4" />
-                          Nuevo Trabajo CAD
-                        </button>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setShowCategoryManager((prev) => !prev)}
+                            className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
+                              showCategoryManager
+                                ? 'border-[#5bb5b9] bg-[#5bb5b9]/15 text-[#5bb5b9]'
+                                : 'border-white/15 bg-white/5 text-slate-200 hover:border-[#5bb5b9]/50 hover:text-white'
+                            }`}
+                          >
+                            <Tag className="h-3.5 w-3.5" />
+                            Categorías ({catalogCategories.length})
+                          </button>
+
+                          {projectsMissingPreview.length > 0 && (
+                            <button
+                              type="button"
+                              disabled={Boolean(batchPreviewProgress)}
+                              onClick={() => void handleGenerateAllMissingPreviews()}
+                              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#2dd4bf]/45 bg-[#2dd4bf]/10 px-3.5 py-2 text-xs font-semibold text-[#2dd4bf] transition hover:bg-[#2dd4bf]/20 disabled:cursor-wait disabled:opacity-60"
+                              title="Toma un pantallazo 3D de estudio a los modelos publicados sin portada y los guarda en Supabase"
+                            >
+                              <Camera
+                                className={`h-3.5 w-3.5 ${batchPreviewProgress ? 'animate-pulse' : ''}`}
+                              />
+                              {batchPreviewProgress ??
+                                `Generar portadas 3D (${projectsMissingPreview.length})`}
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSaveError(null);
+                              setEditingProject(
+                                createEmptyProject(catalogCategories[0]?.id ?? 'mecanico')
+                              );
+                            }}
+                            className="cadco-btn-primary min-h-[38px] px-4 py-2 text-xs"
+                          >
+                            <FolderPlus className="h-4 w-4" />
+                            Nuevo Trabajo CAD
+                          </button>
+                        </div>
                       </div>
+
+                      {showCategoryManager && (
+                        <CategoryManagerPanel
+                          categories={catalogCategories}
+                          projects={projects}
+                          onSaveCategories={handleSaveCatalogCategories}
+                        />
+                      )}
 
                       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
                         {filteredProjects.map((p) => (
@@ -1037,11 +1216,21 @@ export const AdminStudioModal: React.FC = () => {
                                   </span>
                                 </div>
                               </div>
+                              {p.customCadFile?.previewImageUrl && (
+                                <div className="mt-3 aspect-[16/10] w-full overflow-hidden rounded-lg border border-white/10 bg-[#070a0f]">
+                                  <img
+                                    src={p.customCadFile.previewImageUrl}
+                                    alt={`Portada 3D de ${p.title}`}
+                                    loading="lazy"
+                                    className="h-full w-full object-cover"
+                                  />
+                                </div>
+                              )}
                               <h4 className="mt-3 font-display text-sm font-bold text-white">
                                 {p.title}
                               </h4>
                               <p className="mt-1 text-[11px] font-medium text-[#5bb5b9]/85">
-                                {CATEGORY_BADGES[p.category]}
+                                {getCategoryLabel(p.category, catalogCategories)}
                               </p>
                               <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-slate-400">
                                 {p.quickSummary}
@@ -1179,24 +1368,50 @@ export const AdminStudioModal: React.FC = () => {
                             />
                           </div>
                           <div>
-                            <label className="mb-1.5 block text-xs text-slate-400">Categoría</label>
+                            <div className="mb-1.5 flex items-center justify-between gap-2">
+                              <label className="block text-xs text-slate-400">Categoría</label>
+                              <button
+                                type="button"
+                                onClick={() => setShowCategoryManager((prev) => !prev)}
+                                className="inline-flex items-center gap-1 text-[11px] font-medium text-[#5bb5b9] hover:underline"
+                              >
+                                <Tag className="h-3 w-3" />
+                                {showCategoryManager ? 'Ocultar' : 'Gestionar'}
+                              </button>
+                            </div>
                             <select
                               value={editingProject.category}
                               onChange={(e) =>
                                 setEditingProject({
                                   ...editingProject,
-                                  category: e.target.value as Exclude<CatalogCategory, 'all'>,
+                                  category: e.target.value,
                                 })
                               }
                               className="cadco-input w-full px-3 py-2 text-sm"
                             >
-                              <option value="mecanico">Modelado Mecánico</option>
-                              <option value="planimetria">Planimetría & GD&T</option>
-                              <option value="ensambles">Ensambles & Cinemática</option>
-                              <option value="superficies">Chapa & Superficies</option>
+                              {catalogCategories.map((cat) => (
+                                <option key={cat.id} value={cat.id}>
+                                  {cat.label}
+                                </option>
+                              ))}
+                              {!catalogCategories.some(
+                                (cat) => cat.id === editingProject.category
+                              ) && (
+                                <option value={editingProject.category}>
+                                  {getCategoryLabel(editingProject.category, catalogCategories)}
+                                </option>
+                              )}
                             </select>
                           </div>
                         </div>
+
+                        {showCategoryManager && (
+                          <CategoryManagerPanel
+                            categories={catalogCategories}
+                            projects={projects}
+                            onSaveCategories={handleSaveCatalogCategories}
+                          />
+                        )}
 
                         <div className="grid gap-4 sm:grid-cols-2">
                           <div>
@@ -1451,6 +1666,22 @@ export const AdminStudioModal: React.FC = () => {
                                   )}
                                   <button
                                     type="button"
+                                    disabled={isCapturingPreview}
+                                    onClick={() => void handleCaptureProjectPreview()}
+                                    className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-[#5bb5b9]/45 bg-[#5bb5b9]/10 px-3 py-1.5 text-[11px] font-semibold text-[#5bb5b9] transition hover:bg-[#5bb5b9]/20 disabled:cursor-wait disabled:opacity-60"
+                                    title="Toma un pantallazo 3D de estudio como imagen predeterminada de la tarjeta"
+                                  >
+                                    <Camera
+                                      className={`h-3.5 w-3.5 ${isCapturingPreview ? 'animate-pulse' : ''}`}
+                                    />
+                                    {isCapturingPreview
+                                      ? 'Capturando…'
+                                      : editingProject.customCadFile.previewImageUrl
+                                        ? 'Recapturar portada 3D'
+                                        : 'Capturar portada 3D'}
+                                  </button>
+                                  <button
+                                    type="button"
                                     onClick={() =>
                                       setEditingProject({
                                         ...editingProject,
@@ -1464,10 +1695,27 @@ export const AdminStudioModal: React.FC = () => {
                                 </>
                               )}
                             </div>
-                            {isOptimizingCad && cadOptimizeStatus && (
+                            {(isOptimizingCad || isCapturingPreview) && cadOptimizeStatus && (
                               <p className="mt-1.5 font-mono-tech text-[10px] text-[#2dd4bf]">
                                 {cadOptimizeStatus}
                               </p>
+                            )}
+                            {editingProject.customCadFile?.previewImageUrl && (
+                              <div className="mt-3 flex items-center gap-3 rounded-xl border border-white/10 bg-[#050608] p-2.5">
+                                <img
+                                  src={editingProject.customCadFile.previewImageUrl}
+                                  alt="Portada 3D generada"
+                                  className="aspect-[16/10] w-28 shrink-0 rounded-lg border border-white/10 object-cover"
+                                />
+                                <div className="min-w-0">
+                                  <p className="text-xs font-semibold text-slate-100">
+                                    Portada 3D predeterminada activa
+                                  </p>
+                                  <p className="mt-0.5 text-[11px] leading-snug text-slate-400">
+                                    Se muestra al cliente en la tarjeta principal en lugar del plano. Los planos siguen accesibles en el botón «Planos».
+                                  </p>
+                                </div>
+                              </div>
                             )}
                           </div>
                         </div>

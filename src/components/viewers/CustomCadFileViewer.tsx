@@ -13,152 +13,33 @@ import {
   saveCachedGlb,
 } from '../../utils/cadCacheService';
 
+import {
+  applyStudioToneMapping,
+  getStudioEnvironmentUrls,
+} from '../../utils/cadSnapshotGenerator';
+
 interface CustomCadFileViewerProps {
   cadFile: CustomCadFile;
   clean?: boolean;
   posterUrl?: string;
+  onViewerReady?: (viewer: OV.Viewer) => void;
 }
 
-type StudioFace = 'posx' | 'negx' | 'posy' | 'negy' | 'posz' | 'negz';
 type LoadPhase = 'checking' | 'downloading' | 'parsing' | 'visualizing' | 'ready' | 'error';
 type LoadSource = 'memory-glb' | 'idb-glb' | 'cdn-glb' | 'raw-cad' | null;
-
-let cachedStudioEnvUrls: string[] | null = null;
-
-/**
- * Generates a procedural 6-face studio cubemap (offscreen data URLs)
- * to give CAD models SolidWorks-style metallic reflections without network dependencies.
- */
-function getStudioEnvironmentUrls(): string[] {
-  if (cachedStudioEnvUrls) return cachedStudioEnvUrls;
-
-  const size = 256;
-  const faces: StudioFace[] = ['posx', 'negx', 'posy', 'negy', 'posz', 'negz'];
-
-  cachedStudioEnvUrls = faces.map((face) => {
-    const canvas = document.createElement('canvas');
-    canvas.width = size;
-    canvas.height = size;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return '';
-
-    if (face === 'posy') {
-      const grad = ctx.createRadialGradient(
-        size * 0.5,
-        size * 0.5,
-        size * 0.08,
-        size * 0.5,
-        size * 0.5,
-        size * 0.72
-      );
-      grad.addColorStop(0, '#ffffff');
-      grad.addColorStop(0.45, '#eef2f7');
-      grad.addColorStop(1, '#b8c3d1');
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, size, size);
-    } else if (face === 'negy') {
-      const grad = ctx.createRadialGradient(
-        size * 0.5,
-        size * 0.5,
-        size * 0.05,
-        size * 0.5,
-        size * 0.5,
-        size * 0.75
-      );
-      grad.addColorStop(0, '#6a7482');
-      grad.addColorStop(1, '#363d47');
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, size, size);
-    } else {
-      const grad = ctx.createLinearGradient(0, 0, 0, size);
-      grad.addColorStop(0, '#c8d2df');
-      grad.addColorStop(0.28, '#f8fafc');
-      grad.addColorStop(0.48, '#9aa5b4');
-      grad.addColorStop(0.55, '#667180');
-      grad.addColorStop(1, '#3c434e');
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, size, size);
-
-      if (face === 'posx' || face === 'posz') {
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
-        ctx.fillRect(size * 0.18, size * 0.12, size * 0.28, size * 0.26);
-      }
-    }
-
-    return canvas.toDataURL('image/png');
-  });
-
-  return cachedStudioEnvUrls;
-}
-
-interface ThreeLikeMaterial {
-  isMaterial?: boolean;
-  metalness?: number;
-  roughness?: number;
-  roughnessMap?: unknown;
-  metalnessMap?: unknown;
-  envMapIntensity?: number;
-  needsUpdate?: boolean;
-}
-
-interface ThreeLikeObject {
-  isMesh?: boolean;
-  material?: ThreeLikeMaterial | ThreeLikeMaterial[];
-  traverse?: (cb: (obj: ThreeLikeObject) => void) => void;
-}
-
-function enhancePbrStudioMaterials(scene: ThreeLikeObject | undefined) {
-  if (!scene?.traverse) return;
-
-  scene.traverse((obj) => {
-    if (!obj.isMesh || !obj.material) return;
-    const materials = Array.isArray(obj.material) ? obj.material : [obj.material];
-
-    for (const mat of materials) {
-      if (!mat || !mat.isMaterial) continue;
-
-      if (typeof mat.envMapIntensity === 'number') {
-        mat.envMapIntensity = 1.3;
-      }
-
-      const hasPbrMaps = Boolean(mat.roughnessMap || mat.metalnessMap);
-      if (!hasPbrMaps && mat.metalness === 0 && mat.roughness === 1) {
-        mat.metalness = 0.62;
-        mat.roughness = 0.28;
-      } else if (!hasPbrMaps && typeof mat.roughness === 'number' && mat.roughness > 0.85) {
-        mat.roughness = 0.36;
-      }
-
-      mat.needsUpdate = true;
-    }
-  });
-}
-
-function applyStudioToneMapping(viewer: OV.Viewer) {
-  try {
-    const internal = viewer as unknown as {
-      renderer?: { toneMapping?: number; toneMappingExposure?: number };
-      scene?: ThreeLikeObject;
-      Render?: () => void;
-    };
-    if (internal.renderer) {
-      internal.renderer.toneMapping = 4; // ACESFilmicToneMapping
-      internal.renderer.toneMappingExposure = 1.1;
-    }
-    enhancePbrStudioMaterials(internal.scene);
-    internal.Render?.();
-  } catch {
-    // Keep default render if internal viewer hooks are unavailable
-  }
-}
 
 export const CustomCadFileViewer: React.FC<CustomCadFileViewerProps> = ({
   cadFile,
   clean = false,
   posterUrl,
+  onViewerReady,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<OV.Viewer | null>(null);
+  const onViewerReadyRef = useRef(onViewerReady);
+  useEffect(() => {
+    onViewerReadyRef.current = onViewerReady;
+  }, [onViewerReady]);
 
   const [showEdges, setShowEdges] = useState(false);
   const [phase, setPhase] = useState<LoadPhase>('checking');
@@ -247,6 +128,7 @@ export const CustomCadFileViewer: React.FC<CustomCadFileViewerProps> = ({
           viewer.SetUpVector(OV.Direction.Y, false);
           viewer.FitSphereToWindow(boundingSphere, false);
           applyStudioToneMapping(viewer);
+          onViewerReadyRef.current?.(viewer);
 
           setPhase('ready');
 

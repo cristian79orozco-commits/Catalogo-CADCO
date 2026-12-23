@@ -2,6 +2,7 @@ import React from 'react';
 import { Box, Check, Image as ImageIcon, Share2 } from 'lucide-react';
 import type { CatalogProject } from '../../types';
 import { TechnicalVisual } from '../gallery/TechnicalVisual';
+import { CadPreviewThumbnail } from '../gallery/CadPreviewThumbnail';
 import { prefetchCadModel } from '../../utils/cadCacheService';
 
 interface ProjectCardProps {
@@ -15,6 +16,10 @@ interface ProjectCardProps {
 export const ProjectCard: React.FC<ProjectCardProps> = React.memo(
   ({ project, isCopied, onOpen3D, onOpenPhoto, onCopyLink }) => {
     const coverPhoto = project.photos[0];
+    const firstBlueprintIndex = Math.max(
+      0,
+      project.photos.findIndex((p) => p.kind === 'blueprint')
+    );
 
     const handleOpenFullProject = () => {
       onOpen3D(project.id);
@@ -47,14 +52,32 @@ export const ProjectCard: React.FC<ProjectCardProps> = React.memo(
           onContextMenu={(e) => e.preventDefault()}
           className="cadco-protected-media relative aspect-[16/10] w-full overflow-hidden border-b border-white/10 bg-[#070a0f]"
         >
-          <TechnicalVisual
-            modelType={project.modelType}
-            photo={coverPhoto}
-            projectCode={project.code}
-            showOverlayBadge={false}
-            showWatermark={coverPhoto?.kind === 'blueprint'}
-            className="transition duration-500 group-hover:scale-[1.03]"
-          />
+          {project.customCadFile ? (
+            <CadPreviewThumbnail
+              cadFile={project.customCadFile}
+              alt={`Vista 3D de ${project.title}`}
+              className="transition duration-500 group-hover:scale-[1.03]"
+              fallback={
+                <TechnicalVisual
+                  modelType={project.modelType}
+                  photo={coverPhoto}
+                  projectCode={project.code}
+                  showOverlayBadge={false}
+                  showWatermark={coverPhoto?.kind === 'blueprint'}
+                  className="transition duration-500 group-hover:scale-[1.03]"
+                />
+              }
+            />
+          ) : (
+            <TechnicalVisual
+              modelType={project.modelType}
+              photo={coverPhoto}
+              projectCode={project.code}
+              showOverlayBadge={false}
+              showWatermark={coverPhoto?.kind === 'blueprint'}
+              className="transition duration-500 group-hover:scale-[1.03]"
+            />
+          )}
 
           {/* Subtle bottom scrim for button contrast */}
           <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-[#050505]/85 via-[#050505]/35 to-transparent" />
@@ -111,7 +134,7 @@ export const ProjectCard: React.FC<ProjectCardProps> = React.memo(
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                onOpenPhoto(project.id, 1);
+                onOpenPhoto(project.id, firstBlueprintIndex);
               }}
               className="cadco-btn-secondary h-9 w-full min-w-0 rounded-lg px-3 text-xs whitespace-nowrap"
             >

@@ -1,8 +1,9 @@
 import { supabase } from '../lib/supabase';
-import { DEFAULT_SECTION_COPY } from '../data/catalogData';
+import { DEFAULT_CATALOG_CATEGORIES, DEFAULT_SECTION_COPY, resolveCatalogCategories } from '../data/catalogData';
 import { uploadMediaToSupabaseStorage } from './storageService';
 import type {
   BrandConfig,
+  CatalogCategoryItem,
   CatalogProject,
   CertificationTrack,
   CustomCadFile,
@@ -79,6 +80,7 @@ interface BrandConfigRow {
   hero_video_file?: HeroVideoFile | null;
   hero_showcase_mode?: HeroShowcaseMode | null;
   section_copy?: Partial<SectionCopyConfig> | null;
+  catalog_categories?: CatalogCategoryItem[] | null;
 }
 
 function mapProjectToRow(project: CatalogProject, sortOrder = 0): ProjectRow {
@@ -196,6 +198,7 @@ function mapBrandToRow(config: BrandConfig): BrandConfigRow {
       ...DEFAULT_SECTION_COPY,
       ...(config.sectionCopy ?? {}),
     },
+    catalog_categories: resolveCatalogCategories(config.catalogCategories),
   };
 }
 
@@ -218,6 +221,10 @@ function mapRowToBrand(row: BrandConfigRow): BrandConfig {
       ...DEFAULT_SECTION_COPY,
       ...(row.section_copy ?? {}),
     },
+    catalogCategories:
+      row.catalog_categories && row.catalog_categories.length > 0
+        ? resolveCatalogCategories(row.catalog_categories)
+        : DEFAULT_CATALOG_CATEGORIES,
   };
 }
 
@@ -268,19 +275,33 @@ export async function fetchCatalogFromSupabase(): Promise<RemoteCatalogSnapshot 
 }
 
 async function resolveProjectStorageMedia(project: CatalogProject): Promise<CatalogProject> {
-  if (!project.customCadFile?.dataUrl.startsWith('data:')) {
-    return project;
+  if (!project.customCadFile) return project;
+  let nextCad = project.customCadFile;
+
+  if (nextCad.dataUrl.startsWith('data:')) {
+    const publicUrl = await uploadMediaToSupabaseStorage(
+      nextCad.dataUrl,
+      'models',
+      nextCad.name
+    );
+    if (publicUrl) {
+      nextCad = { ...nextCad, dataUrl: publicUrl };
+    }
   }
-  const publicUrl = await uploadMediaToSupabaseStorage(
-    project.customCadFile.dataUrl,
-    'models',
-    project.customCadFile.name
-  );
-  if (!publicUrl) return project;
-  return {
-    ...project,
-    customCadFile: { ...project.customCadFile, dataUrl: publicUrl },
-  };
+
+  if (nextCad.previewImageUrl?.startsWith('data:')) {
+    const previewUrl = await uploadMediaToSupabaseStorage(
+      nextCad.previewImageUrl,
+      'previews',
+      `${project.id || 'modelo'}-preview.webp`
+    );
+    if (previewUrl) {
+      nextCad = { ...nextCad, previewImageUrl: previewUrl };
+    }
+  }
+
+  if (nextCad === project.customCadFile) return project;
+  return { ...project, customCadFile: nextCad };
 }
 
 async function resolveBrandStorageMedia(config: BrandConfig): Promise<BrandConfig> {
@@ -405,10 +426,23 @@ async function upsertBrandRowSafe(row: BrandConfigRow & { updated_at: string }) 
   const { error } = await supabase.from('brand_config').upsert(row);
   if (!error) return;
 
-  // Fallback si la columna section_copy aún no ha sido agregada en la instancia remota de Supabase
+  // Fallback si las columnas section_copy o catalog_categories aún no existen en la instancia remota
   const msg = String(error.message ?? '').toLowerCase();
-  if (error.code === '42703' || error.code === 'PGRST204' || msg.includes('section_copy')) {
-    const { section_copy: _omit, ...legacyRow } = row;
+  if (
+    error.code === '42703' ||
+    error.code === 'PGRST204' ||
+    msg.includes('section_copy') ||
+    msg.includes('catalog_categories')
+  ) {
+    const legacyRow = { ...row };
+    if (msg.includes('catalog_categories')) {
+      delete legacyRow.catalog_categories;
+    } else if (msg.includes('section_copy')) {
+      delete legacyRow.section_copy;
+    } else {
+      delete legacyRow.section_copy;
+      delete legacyRow.catalog_categories;
+    }
     const { error: retryError } = await supabase.from('brand_config').upsert(legacyRow);
     if (retryError) throw retryError;
     return;

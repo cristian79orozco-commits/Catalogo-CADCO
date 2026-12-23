@@ -34,6 +34,7 @@ export const ProjectInspectorModal: React.FC<ProjectInspectorModalProps> = ({ pr
   const autoRotate = useCatalogStore((s) => s.autoRotate);
   const toggleAutoRotate = useCatalogStore((s) => s.toggleAutoRotate);
   const activePhotoIndex = useCatalogStore((s) => s.activePhotoIndex);
+  const inspectorInitialMode = useCatalogStore((s) => s.inspectorInitialMode);
   const setActivePhotoIndex = useCatalogStore((s) => s.setActivePhotoIndex);
   const copiedProjectId = useCatalogStore((s) => s.copiedProjectId);
   const markLinkCopied = useCatalogStore((s) => s.markLinkCopied);
@@ -50,12 +51,11 @@ export const ProjectInspectorModal: React.FC<ProjectInspectorModalProps> = ({ pr
     buildProjectQuoteMessage(brandName, project, projectShareUrl)
   );
 
-  const [viewMode, setViewMode] = useState<'3d' | 'photos'>(
-    activePhotoIndex > 0 ? 'photos' : '3d'
-  );
-  const [hasMounted3D, setHasMounted3D] = useState(activePhotoIndex === 0);
+  const [viewMode, setViewMode] = useState<'3d' | 'photos'>(inspectorInitialMode);
+  const [hasMounted3D, setHasMounted3D] = useState(inspectorInitialMode === '3d');
 
-  const coverPosterUrl = project.photos[0]?.imageDataUrl;
+  const coverPosterUrl =
+    project.customCadFile?.previewImageUrl ?? project.photos[0]?.imageDataUrl;
   const currentPhoto = project.photos[activePhotoIndex] ?? project.photos[0];
   const isCopied = copiedProjectId === project.id;
 

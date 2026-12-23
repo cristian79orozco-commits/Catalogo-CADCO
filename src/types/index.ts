@@ -1,9 +1,9 @@
-export type CatalogCategory =
-  | 'all'
-  | 'mecanico'
-  | 'planimetria'
-  | 'ensambles'
-  | 'superficies';
+export interface CatalogCategoryItem {
+  id: string;
+  label: string;
+}
+
+export type CatalogCategory = string;
 
 export type CadModelType =
   | 'planetary-gear'
@@ -29,6 +29,7 @@ export interface CustomCadFile {
   name: string;
   dataUrl: string;
   fastGlbUrl?: string;
+  previewImageUrl?: string;
   sizeKb?: number;
   fastGlbSizeKb?: number;
 }
@@ -60,7 +61,7 @@ export interface CatalogProject {
   code: string;
   title: string;
   subtitle: string;
-  category: Exclude<CatalogCategory, 'all'>;
+  category: string;
   quickSummary: string;
   description: string;
   modelType: CadModelType;
@@ -129,4 +130,5 @@ export interface BrandConfig {
   heroVideoFile?: HeroVideoFile;
   heroShowcaseMode?: HeroShowcaseMode;
   sectionCopy?: Partial<SectionCopyConfig>;
+  catalogCategories?: CatalogCategoryItem[];
 }

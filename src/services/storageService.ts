@@ -29,16 +29,19 @@ function getContentTypeForFile(fileName: string, fallbackType: string): string {
   if (ext === 'step' || ext === 'stp') return 'application/step';
   if (ext === 'stl') return 'model/stl';
   if (ext === 'obj') return 'text/plain;charset=utf-8';
+  if (ext === 'webp') return 'image/webp';
+  if (ext === 'png') return 'image/png';
+  if (ext === 'jpg' || ext === 'jpeg') return 'image/jpeg';
   return fallbackType || 'application/octet-stream';
 }
 
 /**
- * Uploads a binary Blob (e.g. compiled fast .glb preview) to Supabase Storage
+ * Uploads a binary Blob (e.g. compiled fast .glb preview or .webp thumbnail) to Supabase Storage
  * and returns its public CDN URL with long-lived cache headers.
  */
 export async function uploadBlobToSupabaseStorage(
   blob: Blob,
-  folder: 'models' | 'hero-models' | 'hero-videos',
+  folder: 'models' | 'hero-models' | 'hero-videos' | 'previews',
   fileName: string
 ): Promise<string | null> {
   if (!supabase) return null;
@@ -75,7 +78,7 @@ export async function uploadBlobToSupabaseStorage(
  */
 export async function uploadMediaToSupabaseStorage(
   dataUrl: string,
-  folder: 'models' | 'hero-models' | 'hero-videos',
+  folder: 'models' | 'hero-models' | 'hero-videos' | 'previews',
   fileName: string
 ): Promise<string | null> {
   if (!supabase || !dataUrl.startsWith('data:')) {

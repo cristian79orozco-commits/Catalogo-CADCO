@@ -13,9 +13,12 @@ import {
   Share2,
   ShieldCheck,
 } from 'lucide-react';
-import { CATEGORY_LABELS, DEFAULT_SECTION_COPY } from './data/catalogData';
+import {
+  CATEGORY_LABELS,
+  DEFAULT_SECTION_COPY,
+  resolveCatalogCategories,
+} from './data/catalogData';
 import { useCatalogStore, type CatalogViewTab } from './store/useCatalogStore';
-import type { CatalogCategory } from './types';
 import { ProjectCard } from './components/catalog/ProjectCard';
 import { R3FCadViewer } from './components/viewers/R3FCadViewer';
 import { CustomCadFileViewer } from './components/viewers/CustomCadFileViewer';
@@ -38,14 +41,6 @@ const AdminStudioModal = React.lazy(() =>
     default: m.AdminStudioModal,
   }))
 );
-
-const CATEGORIES: CatalogCategory[] = [
-  'all',
-  'mecanico',
-  'planimetria',
-  'ensambles',
-  'superficies',
-];
 
 export function App() {
   const activeView = useCatalogStore((s) => s.activeView);
@@ -83,6 +78,20 @@ export function App() {
     };
   }, [syncFromUrl, initAdminSession, fetchLiveCatalog, subscribeRealtime, subscribeAuthChanges]);
 
+  const catalogCategories = useMemo(
+    () => resolveCatalogCategories(brandConfig.catalogCategories),
+    [brandConfig.catalogCategories]
+  );
+
+  useEffect(() => {
+    if (
+      selectedCategory !== 'all' &&
+      !catalogCategories.some((cat) => cat.id === selectedCategory)
+    ) {
+      setSelectedCategory('all');
+    }
+  }, [catalogCategories, selectedCategory, setSelectedCategory]);
+
   useEffect(() => {
     if (projects.length > 0) {
       scheduleCadWarmup(projects);
@@ -117,12 +126,12 @@ export function App() {
   );
 
   const handleOpen3D = useCallback(
-    (projectId: string) => openProject(projectId, 0),
+    (projectId: string) => openProject(projectId, 0, '3d'),
     [openProject]
   );
 
   const handleOpenPhoto = useCallback(
-    (projectId: string, photoIndex: number) => openProject(projectId, photoIndex),
+    (projectId: string, photoIndex: number) => openProject(projectId, photoIndex, 'photos'),
     [openProject]
   );
 
@@ -432,18 +441,29 @@ export function App() {
                 {/* Symmetrical Filter & Search Toolbar */}
                 <div className="flex flex-col justify-between gap-4 border-b border-white/10 pb-5 lg:flex-row lg:items-center">
                   <div className="flex flex-wrap gap-2">
-                    {CATEGORIES.map((cat) => (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedCategory('all')}
+                      className={`min-h-[40px] rounded-xl px-3.5 py-2 text-xs font-semibold whitespace-nowrap transition ${
+                        selectedCategory === 'all'
+                          ? 'bg-[#5db8bb] text-slate-950 shadow-[0_0_16px_rgba(93,184,187,0.28)]'
+                          : 'border border-white/10 bg-[#0b0e13] text-slate-300 hover:border-[#5db8bb]/45 hover:text-[#edecf2]'
+                      }`}
+                    >
+                      {CATEGORY_LABELS.all}
+                    </button>
+                    {catalogCategories.map((cat) => (
                       <button
-                        key={cat}
+                        key={cat.id}
                         type="button"
-                        onClick={() => setSelectedCategory(cat)}
+                        onClick={() => setSelectedCategory(cat.id)}
                         className={`min-h-[40px] rounded-xl px-3.5 py-2 text-xs font-semibold whitespace-nowrap transition ${
-                          selectedCategory === cat
+                          selectedCategory === cat.id
                             ? 'bg-[#5db8bb] text-slate-950 shadow-[0_0_16px_rgba(93,184,187,0.28)]'
                             : 'border border-white/10 bg-[#0b0e13] text-slate-300 hover:border-[#5db8bb]/45 hover:text-[#edecf2]'
                         }`}
                       >
-                        {CATEGORY_LABELS[cat]}
+                        {cat.label}
                       </button>
                     ))}
                   </div>

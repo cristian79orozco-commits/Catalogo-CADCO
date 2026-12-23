@@ -172,6 +172,7 @@ interface CatalogState extends PersistedSnapshot {
   searchQuery: string;
   selectedProjectId: string | null;
   activePhotoIndex: number;
+  inspectorInitialMode: '3d' | 'photos';
   isExploded: boolean;
   isWireframe: boolean;
   autoRotate: boolean;
@@ -191,7 +192,11 @@ interface CatalogState extends PersistedSnapshot {
   setActiveView: (view: CatalogViewTab) => void;
   setSelectedCategory: (category: CatalogCategory) => void;
   setSearchQuery: (query: string) => void;
-  openProject: (projectId: string, photoIndex?: number) => void;
+  openProject: (
+    projectId: string,
+    photoIndex?: number,
+    initialViewMode?: '3d' | 'photos'
+  ) => void;
   closeProject: () => void;
   setActivePhotoIndex: (index: number) => void;
   toggleExploded: () => void;
@@ -238,6 +243,7 @@ export const useCatalogStore = create<CatalogState>((set, get) => ({
   searchQuery: '',
   selectedProjectId: null,
   activePhotoIndex: 0,
+  inspectorInitialMode: '3d',
   isExploded: false,
   isWireframe: false,
   autoRotate: true,
@@ -257,11 +263,12 @@ export const useCatalogStore = create<CatalogState>((set, get) => ({
   setSelectedCategory: (selectedCategory) => set({ selectedCategory }),
   setSearchQuery: (searchQuery) => set({ searchQuery }),
 
-  openProject: (projectId, photoIndex = 0) => {
+  openProject: (projectId, photoIndex = 0, initialViewMode) => {
     updateUrlProjectParam(projectId);
     set({
       selectedProjectId: projectId,
       activePhotoIndex: photoIndex,
+      inspectorInitialMode: initialViewMode ?? (photoIndex > 0 ? 'photos' : '3d'),
       isExploded: false,
       isWireframe: false,
     });

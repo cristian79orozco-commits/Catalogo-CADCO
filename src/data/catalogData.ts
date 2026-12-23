@@ -1,19 +1,57 @@
 import type {
   BrandConfig,
-  CatalogCategory,
+  CatalogCategoryItem,
   CatalogProject,
   CertificationTrack,
   DigitalCertificate,
   SectionCopyConfig,
 } from '../types';
 
-export const CATEGORY_LABELS: Record<CatalogCategory, string> = {
+export const DEFAULT_CATALOG_CATEGORIES: CatalogCategoryItem[] = [
+  { id: 'mecanico', label: 'Modelado Mecánico' },
+  { id: 'planimetria', label: 'Documentación & GD&T' },
+  { id: 'ensambles', label: 'Ensambles & Cinemática' },
+  { id: 'superficies', label: 'Chapa & Superficies' },
+  { id: 'estructuras', label: 'Estructuras / Soldadura' },
+];
+
+export const CATEGORY_LABELS: Record<string, string> = {
   all: 'Todos los Trabajos',
   mecanico: 'Modelado Mecánico',
-  planimetria: 'Planimetría & GD&T',
+  planimetria: 'Documentación & GD&T',
   ensambles: 'Ensambles & Cinemática',
   superficies: 'Chapa & Superficies',
+  estructuras: 'Estructuras / Soldadura',
 };
+
+export function resolveCatalogCategories(
+  categories?: CatalogCategoryItem[] | null
+): CatalogCategoryItem[] {
+  if (!Array.isArray(categories) || categories.length === 0) {
+    return DEFAULT_CATALOG_CATEGORIES;
+  }
+  const seen = new Set<string>();
+  const clean: CatalogCategoryItem[] = [];
+  for (const item of categories) {
+    const id = typeof item?.id === 'string' ? item.id.trim().toLowerCase() : '';
+    const label = typeof item?.label === 'string' ? item.label.trim() : '';
+    if (!id || id === 'all' || !label || seen.has(id)) continue;
+    seen.add(id);
+    clean.push({ id, label });
+  }
+  return clean.length > 0 ? clean : DEFAULT_CATALOG_CATEGORIES;
+}
+
+export function getCategoryLabel(
+  categoryId: string,
+  categories?: CatalogCategoryItem[] | null
+): string {
+  if (categoryId === 'all') return CATEGORY_LABELS.all;
+  const list = resolveCatalogCategories(categories);
+  const found = list.find((item) => item.id === categoryId);
+  if (found) return found.label;
+  return CATEGORY_LABELS[categoryId] ?? categoryId;
+}
 
 export const DEFAULT_SECTION_COPY: SectionCopyConfig = {
   navPortfolioLabel: 'Catálogo de Trabajos',
@@ -48,6 +86,7 @@ export const DEFAULT_BRAND_CONFIG: BrandConfig = {
   contactEmail: 'cristian79orozco@gmail.com',
   whatsappNumber: '',
   sectionCopy: DEFAULT_SECTION_COPY,
+  catalogCategories: DEFAULT_CATALOG_CATEGORIES,
 };
 
 export const DEFAULT_DIGITAL_CERTIFICATES: DigitalCertificate[] = [

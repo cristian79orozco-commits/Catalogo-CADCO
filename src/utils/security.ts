@@ -1,5 +1,6 @@
 import type {
   BrandConfig,
+  CatalogCategoryItem,
   CatalogProject,
   CertificationTrack,
   CustomCadFile,
@@ -144,7 +145,42 @@ function sanitizeCustomCadFile(cad?: CustomCadFile | null): CustomCadFile | unde
       next.fastGlbSizeKb = cad.fastGlbSizeKb;
     }
   }
+  if (cad.previewImageUrl && isSafeImageSrc(cad.previewImageUrl)) {
+    next.previewImageUrl = cad.previewImageUrl.trim();
+  }
   return next;
+}
+
+const SAFE_CATEGORY_SLUG = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+
+export function slugifyCategoryId(raw: string): string {
+  return raw
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 64);
+}
+
+export function sanitizeCatalogCategories(raw: unknown): CatalogCategoryItem[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const seen = new Set<string>();
+  const result: CatalogCategoryItem[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const candidateId = String((item as { id?: unknown }).id ?? '')
+      .trim()
+      .toLowerCase();
+    const label = String((item as { label?: unknown }).label ?? '')
+      .trim()
+      .slice(0, 64);
+    if (!label || !candidateId || candidateId === 'all') continue;
+    if (!SAFE_CATEGORY_SLUG.test(candidateId) || seen.has(candidateId)) continue;
+    seen.add(candidateId);
+    result.push({ id: candidateId, label });
+  }
+  return result.length > 0 ? result : undefined;
 }
 
 function sanitizeHeroVideoFile(video?: HeroVideoFile | null): HeroVideoFile | undefined {
@@ -194,10 +230,15 @@ export function sanitizeBrandConfig(brand: Partial<BrandConfig>): Partial<BrandC
   const { adminPin: _removedPin, ...rest } = brand;
   const heroCadFile = sanitizeCustomCadFile(rest.heroCadFile);
   const heroVideoFile = sanitizeHeroVideoFile(rest.heroVideoFile);
+  const catalogCategories =
+    rest.catalogCategories !== undefined
+      ? sanitizeCatalogCategories(rest.catalogCategories)
+      : undefined;
   return {
     ...rest,
     ...(rest.heroCadFile !== undefined ? { heroCadFile } : {}),
     ...(rest.heroVideoFile !== undefined ? { heroVideoFile } : {}),
+    ...(rest.catalogCategories !== undefined ? { catalogCategories } : {}),
   };
 }
 
