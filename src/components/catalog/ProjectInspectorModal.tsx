@@ -7,7 +7,6 @@ import {
   ChevronRight,
   Image as ImageIcon,
   Layers,
-  Link2,
   MessageCircle,
   MessageSquare,
   RotateCw,
@@ -375,41 +374,30 @@ export const ProjectInspectorModal: React.FC<ProjectInspectorModalProps> = ({ pr
               )}
             </div>
 
-            <div className="mt-6 flex flex-wrap gap-2.5 border-t border-white/10 pt-4">
-              {projectWhatsappUrl && (
+            <div className="mt-6 border-t border-white/10 pt-4">
+              {projectWhatsappUrl ? (
                 <a
                   href={projectWhatsappUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-[#5bb5b9] px-4 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-[#4ea5a9]"
+                  className="cadco-btn-primary min-h-[46px] w-full px-5 py-2.5 text-sm whitespace-nowrap"
                 >
-                  <MessageCircle className="h-4 w-4" />
-                  Cotizar por WhatsApp
+                  <MessageCircle className="h-4 w-4 shrink-0" />
+                  <span>Cotizar este proyecto por WhatsApp</span>
                 </a>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveView('contact');
+                    onClose();
+                  }}
+                  className="cadco-btn-primary min-h-[46px] w-full px-5 py-2.5 text-sm whitespace-nowrap"
+                >
+                  <MessageSquare className="h-4 w-4 shrink-0" />
+                  <span>Consultar Proyecto Similar</span>
+                </button>
               )}
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveView('contact');
-                  onClose();
-                }}
-                className={
-                  projectWhatsappUrl
-                    ? 'inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/5 px-4 py-2.5 text-sm font-medium text-slate-200 transition hover:border-[#5bb5b9]/50'
-                    : 'inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-[#5bb5b9] px-4 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-[#4ea5a9]'
-                }
-              >
-                <MessageSquare className="h-4 w-4" />
-                Consultar Proyecto Similar
-              </button>
-              <button
-                type="button"
-                onClick={handleCopyShareLink}
-                className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/5 px-4 py-2.5 text-sm font-medium text-slate-200 transition hover:border-[#5bb5b9]/50"
-              >
-                <Link2 className="h-4 w-4 text-[#5bb5b9]" />
-                {isCopied ? '¡Copiado!' : 'Copiar URL'}
-              </button>
             </div>
           </div>
         </div>
