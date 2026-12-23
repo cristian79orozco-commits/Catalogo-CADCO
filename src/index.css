@@ -2,12 +2,17 @@
 
 @layer base {
   :root {
+    /* Official CADCO Logo Palette */
     --cadco-bg: #050608;
+    --cadco-obsidian: #050505;
     --cadco-surface: #0b0e13;
     --cadco-panel: #11161f;
+    --cadco-steel: #21232f;
+    --cadco-ice: #edecf2;
     --cadco-teal: #5bb5b9;
+    --cadco-teal-logo: #5db8bb;
     --cadco-teal-bright: #2dd4bf;
-    --cadco-border: rgba(91, 181, 185, 0.18);
+    --cadco-border: rgba(93, 184, 187, 0.2);
   }
 
   html {
@@ -24,38 +29,51 @@
   }
 }
 
-/* CAD Blueprint Grid Background */
+/* CAD Blueprint Grid Background harmonized with CADCO logo tones */
 .bg-cad-grid {
   background-color: #050608;
   background-image:
-    linear-gradient(to right, rgba(91, 181, 185, 0.055) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(91, 181, 185, 0.055) 1px, transparent 1px),
-    linear-gradient(to right, rgba(91, 181, 185, 0.11) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(91, 181, 185, 0.11) 1px, transparent 1px);
-  background-size: 24px 24px, 24px 24px, 120px 120px, 120px 120px;
+    radial-gradient(ellipse 80% 50% at 50% -10%, rgba(93, 184, 187, 0.08), transparent 65%),
+    linear-gradient(to right, rgba(93, 184, 187, 0.048) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(93, 184, 187, 0.048) 1px, transparent 1px),
+    linear-gradient(to right, rgba(93, 184, 187, 0.1) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(93, 184, 187, 0.1) 1px, transparent 1px);
+  background-size: 100% 100%, 24px 24px, 24px 24px, 120px 120px, 120px 120px;
+}
+
+/* Protected technical media defaults (disables selection, drag & native callouts) */
+.cadco-protected-media {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-user-drag: none;
 }
 
 /* CADCO Brand Identity Component Primitives */
 @layer components {
   .cadco-card {
-    @apply rounded-2xl border border-white/10 bg-[#0b0e13]/90 transition duration-300 hover:border-[#5bb5b9]/50 hover:shadow-[0_12px_40px_-12px_rgba(91,181,185,0.28)];
+    @apply rounded-2xl border border-white/10 bg-[#0b0e13]/92 transition duration-300 hover:border-[#5db8bb]/55 hover:shadow-[0_14px_42px_-12px_rgba(93,184,187,0.26)];
   }
 
   .cadco-btn-primary {
-    @apply inline-flex items-center justify-center gap-2 rounded-xl bg-[#5bb5b9] font-semibold text-slate-950 shadow-lg transition duration-200 hover:bg-[#4ea5a9] hover:shadow-[0_0_22px_rgba(91,181,185,0.38)] active:scale-[0.99];
+    @apply inline-flex items-center justify-center gap-2 rounded-xl bg-[#5bb5b9] font-semibold text-slate-950 shadow-lg transition duration-200 hover:bg-[#5db8bb] hover:shadow-[0_0_24px_rgba(93,184,187,0.38)] active:scale-[0.99];
   }
 
   .cadco-btn-secondary {
-    @apply inline-flex items-center justify-center gap-2 rounded-xl border border-white/20 bg-black/80 font-medium text-slate-100 backdrop-blur-md transition duration-200 hover:border-[#5bb5b9] hover:text-[#5bb5b9] hover:shadow-[0_0_18px_rgba(91,181,185,0.2)];
+    @apply inline-flex items-center justify-center gap-2 rounded-xl border border-white/20 bg-[#0a0d12]/90 font-medium text-[#edecf2] backdrop-blur-md transition duration-200 hover:border-[#5db8bb] hover:text-[#5db8bb] hover:shadow-[0_0_18px_rgba(93,184,187,0.18)];
   }
 
   .cadco-input {
-    @apply rounded-xl border border-white/15 bg-[#050608] text-slate-100 placeholder-slate-500 outline-none transition duration-200 focus:border-[#5bb5b9] focus:ring-1 focus:ring-[#5bb5b9]/40 focus:shadow-[0_0_16px_rgba(91,181,185,0.18)];
+    @apply rounded-xl border border-white/15 bg-[#050608] text-[#edecf2] placeholder-slate-500 outline-none transition duration-200 focus:border-[#5db8bb] focus:ring-1 focus:ring-[#5db8bb]/40 focus:shadow-[0_0_16px_rgba(93,184,187,0.18)];
   }
 
   .cadco-badge {
     font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
-    @apply inline-flex items-center gap-1.5 rounded-full border border-[#5bb5b9]/35 bg-[#5bb5b9]/10 text-[#5bb5b9];
+    @apply inline-flex items-center gap-1.5 rounded-full border border-[#5db8bb]/35 bg-[#5db8bb]/10 text-[#5db8bb];
+  }
+
+  .cadco-divider-accent {
+    background: linear-gradient(90deg, rgba(93, 184, 187, 0.55) 0%, rgba(33, 35, 47, 0.35) 55%, transparent 100%);
   }
 }
 
@@ -68,9 +86,15 @@
   background: #07090d;
 }
 ::-webkit-scrollbar-thumb {
-  background: #1e293b;
+  background: #21232f;
   border-radius: 4px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #5bb5b9;
+  background: #5db8bb;
+}
+
+@media print {
+  .cadco-protected-media {
+    visibility: hidden !important;
+  }
 }

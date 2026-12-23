@@ -3,6 +3,7 @@ import { Award, CheckCircle2, Clock, FileCheck2, GraduationCap, MessageCircle } 
 import { DEFAULT_SECTION_COPY } from '../../data/catalogData';
 import { useCatalogStore } from '../../store/useCatalogStore';
 import { buildTrainingQuoteMessage, buildWhatsAppUrl } from '../../utils/whatsapp';
+import { CadcoHexMark } from '../common/CadcoHexMark';
 
 export const TrainingSection: React.FC = () => {
   const trainingTracks = useCatalogStore((s) => s.trainingTracks);
@@ -19,22 +20,28 @@ export const TrainingSection: React.FC = () => {
             <GraduationCap className="h-3.5 w-3.5" />
             <span>{sectionCopy.trainingBadge}</span>
           </div>
-          <h2 className="mt-3 font-display text-3xl font-bold tracking-tight text-white sm:text-4xl">
+          <h2 className="mt-3 font-display text-3xl font-bold tracking-tight text-[#edecf2] sm:text-4xl">
             {sectionCopy.trainingTitlePrefix}{' '}
-            <span className="text-[#5bb5b9]">{sectionCopy.trainingTitleHighlight}</span>
+            <span className="text-[#5db8bb]">{sectionCopy.trainingTitleHighlight}</span>
           </h2>
           <p className="mt-3 text-sm leading-relaxed text-slate-300 sm:text-base">
             {sectionCopy.trainingSubtitle}
           </p>
         </div>
 
-        <div className="mt-8 grid gap-6 lg:grid-cols-2">
+        <div className="cadco-divider-accent mt-6 h-px w-full" />
+
+        <div className="mt-8 grid items-stretch gap-6 lg:grid-cols-2">
           {trainingTracks.map((track) => (
             <div
               key={track.code}
-              className="cadco-card flex flex-col justify-between p-6 sm:p-8"
+              className="cadco-card relative flex h-full flex-col justify-between overflow-hidden p-6 sm:p-8"
             >
-              <div>
+              <CadcoHexMark
+                variant="watermark"
+                className="pointer-events-none absolute -top-10 -right-10 h-36 w-36 opacity-20"
+              />
+              <div className="relative z-10">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="inline-flex items-center gap-2 rounded-lg bg-[#5bb5b9] px-3 py-1 font-mono-tech text-sm font-bold text-slate-950">

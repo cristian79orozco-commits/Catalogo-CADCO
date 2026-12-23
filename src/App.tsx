@@ -24,6 +24,7 @@ import { CertificatesSection } from './components/sections/CertificatesSection';
 import { TrainingSection } from './components/sections/TrainingSection';
 import { ContactSection } from './components/sections/ContactSection';
 import { WhatsAppFloatingButton } from './components/common/WhatsAppFloatingButton';
+import { CadcoHexMark } from './components/common/CadcoHexMark';
 import { scheduleCadWarmup } from './utils/cadCacheService';
 
 const ProjectInspectorModal = React.lazy(() =>
@@ -176,26 +177,33 @@ export function App() {
   return (
     <div className="min-h-screen overflow-x-hidden bg-[#050608] text-slate-100 lg:flex">
       {/* Desktop Left Architectural Sidebar Rail */}
-      <aside className="hidden lg:fixed lg:inset-y-0 lg:left-0 lg:z-30 lg:flex lg:w-[290px] lg:flex-col lg:justify-between lg:border-r lg:border-white/10 lg:bg-[#080b10]">
-        <div className="p-6">
-          {/* Brand Identity */}
-          <div className="rounded-2xl border border-white/10 bg-[#050608] p-4">
+      <aside className="hidden lg:fixed lg:inset-y-0 lg:left-0 lg:z-30 lg:flex lg:w-[280px] lg:flex-col lg:justify-between lg:border-r lg:border-white/10 lg:bg-[#070a0f]">
+        <div className="p-5">
+          {/* Brand Identity Plate aligned to CADCO logo */}
+          <div className="relative overflow-hidden rounded-2xl border border-[#5db8bb]/20 bg-[#050505] p-4 shadow-[inset_0_1px_0_rgba(237,236,242,0.06)]">
+            <CadcoHexMark
+              variant="watermark"
+              className="pointer-events-none absolute -right-7 -bottom-7 h-24 w-24 opacity-30"
+            />
             <img
               src="./cadco-logo.png"
               alt={brandConfig.brandName}
-              className="h-11 w-auto object-contain"
+              draggable={false}
+              className="relative z-10 h-10 w-auto object-contain select-none"
             />
-            <div className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-[#5bb5b9]/30 bg-[#5bb5b9]/10 px-2.5 py-0.5 font-mono-tech text-[10px] font-medium text-[#5bb5b9]">
-              <Award className="h-3 w-3" />
+            <div className="relative z-10 mt-3 inline-flex items-center gap-1.5 rounded-full border border-[#5db8bb]/35 bg-[#5db8bb]/10 px-2.5 py-0.5 font-mono-tech text-[10px] font-medium text-[#5db8bb]">
+              <Award className="h-3 w-3 shrink-0" />
               <span>SolidWorks CSWA · CSWP</span>
             </div>
-            <p className="mt-2.5 text-xs leading-relaxed text-slate-400">
-              Portafolio profesional de diseño CAD 3D, modelado mecánico, planimetría técnica y formación.
+            <p className="relative z-10 mt-2.5 text-xs leading-relaxed text-slate-400">
+              Diseño CAD 3D, modelado mecánico, planimetría técnica y formación especializada.
             </p>
           </div>
 
+          <div className="cadco-divider-accent my-5 h-px w-full" />
+
           {/* Catalog Navigation */}
-          <nav className="mt-6 space-y-1.5" aria-label="Secciones del catálogo">
+          <nav className="space-y-1.5" aria-label="Secciones del catálogo">
             {navItems.map(({ id, label, icon: Icon, badge }) => {
               const active = activeView === id;
               return (
@@ -203,24 +211,27 @@ export function App() {
                   key={id}
                   type="button"
                   onClick={() => setActiveView(id)}
-                  className={`flex w-full items-center justify-between rounded-xl px-3.5 py-2.5 text-left text-sm font-medium transition ${
+                  className={`relative flex min-h-[44px] w-full items-center justify-between rounded-xl px-3.5 py-2.5 text-left text-sm font-medium transition ${
                     active
-                      ? 'border border-[#5bb5b9]/40 bg-[#5bb5b9]/15 text-white shadow-sm'
-                      : 'border border-transparent text-slate-400 hover:bg-white/[0.04] hover:text-slate-100'
+                      ? 'border border-[#5db8bb]/40 bg-[#5db8bb]/12 text-[#edecf2] shadow-sm'
+                      : 'border border-transparent text-slate-400 hover:bg-white/[0.04] hover:text-[#edecf2]'
                   }`}
                 >
+                  {active && (
+                    <span className="absolute left-0 top-2.5 bottom-2.5 w-[3px] rounded-r-full bg-[#5db8bb]" />
+                  )}
                   <span className="flex items-center gap-2.5">
                     <Icon
-                      className={`h-4 w-4 ${active ? 'text-[#5bb5b9]' : 'text-slate-500'}`}
+                      className={`h-4 w-4 shrink-0 ${active ? 'text-[#5db8bb]' : 'text-slate-500'}`}
                     />
-                    <span>{label}</span>
+                    <span className="truncate">{label}</span>
                   </span>
                   {badge !== undefined && (
                     <span
                       className={`rounded-md px-1.5 py-0.5 font-mono-tech text-[10px] ${
                         active
-                          ? 'bg-[#5bb5b9] font-bold text-slate-950'
-                          : 'bg-white/5 text-slate-400'
+                          ? 'bg-[#5db8bb] font-bold text-slate-950'
+                          : 'bg-[#21232f]/70 text-slate-400'
                       }`}
                     >
                       {badge}
@@ -237,7 +248,7 @@ export function App() {
           <button
             type="button"
             onClick={handleCopyCatalogUrl}
-            className="cadco-btn-primary w-full px-4 py-2.5 text-xs"
+            className="cadco-btn-primary min-h-[42px] w-full px-4 py-2.5 text-xs"
           >
             {catalogLinkCopied ? (
               <>
@@ -268,15 +279,16 @@ export function App() {
       </aside>
 
       {/* Mobile Top Bar & Navigation */}
-      <header className="sticky top-0 z-30 border-b border-white/10 bg-[#080b10]/95 backdrop-blur-xl lg:hidden">
-        <div className="flex items-center justify-between px-4 py-3">
+      <header className="sticky top-0 z-30 border-b border-white/10 bg-[#070a0f]/95 backdrop-blur-xl lg:hidden">
+        <div className="flex items-center justify-between gap-2 px-4 py-3">
           <div className="flex items-center gap-2.5">
             <img
               src="./cadco-logo.png"
               alt={brandConfig.brandName}
-              className="h-8 w-auto rounded bg-black px-1.5 py-0.5 object-contain"
+              draggable={false}
+              className="h-8 w-auto rounded bg-[#050505] px-1.5 py-0.5 object-contain select-none"
             />
-            <span className="rounded border border-[#5bb5b9]/30 bg-[#5bb5b9]/10 px-2 py-0.5 font-mono-tech text-[10px] text-[#5bb5b9]">
+            <span className="rounded border border-[#5db8bb]/35 bg-[#5db8bb]/10 px-2 py-0.5 font-mono-tech text-[10px] font-medium text-[#5db8bb]">
               CSWP
             </span>
           </div>
@@ -285,7 +297,7 @@ export function App() {
             <button
               type="button"
               onClick={handleCopyCatalogUrl}
-              className="inline-flex items-center gap-1 rounded-lg bg-[#5bb5b9] px-3 py-1.5 text-xs font-semibold text-slate-950"
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#5db8bb] px-3 py-1.5 text-xs font-semibold text-slate-950"
             >
               {catalogLinkCopied ? <Check className="h-3.5 w-3.5" /> : <Share2 className="h-3.5 w-3.5" />}
               <span>{catalogLinkCopied ? 'Copiado' : 'Compartir'}</span>
@@ -302,7 +314,7 @@ export function App() {
         </div>
 
         {/* Mobile Tab Switcher */}
-        <div className="flex gap-1 overflow-x-auto border-t border-white/10 px-3 py-2">
+        <div className="flex gap-1.5 overflow-x-auto border-t border-white/10 px-3 py-2">
           {navItems.map(({ id, label, icon: Icon }) => {
             const active = activeView === id;
             return (
@@ -310,13 +322,13 @@ export function App() {
                 key={id}
                 type="button"
                 onClick={() => setActiveView(id)}
-                className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                className={`inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition ${
                   active
-                    ? 'bg-[#5bb5b9] text-slate-950'
-                    : 'bg-white/5 text-slate-300'
+                    ? 'bg-[#5db8bb] text-slate-950'
+                    : 'bg-[#21232f]/60 text-slate-300'
                 }`}
               >
-                <Icon className="h-3.5 w-3.5" />
+                <Icon className="h-3.5 w-3.5 shrink-0" />
                 <span>{label}</span>
               </button>
             );
@@ -325,7 +337,7 @@ export function App() {
       </header>
 
       {/* Main Catalog Workspace */}
-      <main className="min-w-0 flex-1 bg-cad-grid lg:pl-[290px]">
+      <main className="min-w-0 flex-1 bg-cad-grid lg:pl-[280px]">
         <div className="mx-auto max-w-6xl px-4 py-6 sm:px-8 sm:py-10">
           <AnimatePresence mode="wait">
             {activeView === 'portfolio' && (
@@ -337,43 +349,47 @@ export function App() {
                 transition={{ duration: 0.22 }}
                 className="space-y-8"
               >
-                {/* Featured 3D Engineering Dossier Banner */}
+                {/* Featured 3D Engineering Dossier Banner (Balanced 50/50 split) */}
                 {featuredProject && (
-                  <section className="relative overflow-hidden rounded-2xl border border-[#5bb5b9]/30 bg-[#0b0e13]/95 shadow-[0_20px_60px_-20px_rgba(91,181,185,0.2)]">
-                    <div className="pointer-events-none absolute -left-24 -top-24 h-72 w-72 rounded-full bg-[#5bb5b9]/10 blur-3xl" />
+                  <section className="relative overflow-hidden rounded-2xl border border-[#5db8bb]/30 bg-[#0b0e13]/95 shadow-[0_24px_64px_-24px_rgba(93,184,187,0.22)]">
+                    <div className="pointer-events-none absolute -left-24 -top-24 h-72 w-72 rounded-full bg-[#5db8bb]/10 blur-3xl" />
+                    <CadcoHexMark
+                      variant="watermark"
+                      className="pointer-events-none absolute -bottom-16 left-[34%] hidden h-56 w-56 opacity-20 lg:block"
+                    />
                     <div className="relative grid items-stretch lg:grid-cols-12">
-                      <div className="flex flex-col justify-between p-6 sm:p-8 lg:col-span-6">
+                      <div className="flex flex-col justify-between p-6 sm:p-8 lg:col-span-6 lg:p-10">
                         <div>
                           <div className="cadco-badge px-3 py-1 text-[11px] font-medium">
-                            <Award className="h-3.5 w-3.5" />
+                            <Award className="h-3.5 w-3.5 shrink-0" />
                             <span>{brandConfig.heroBadge}</span>
                           </div>
-                          <h1 className="mt-4 font-display text-3xl font-bold leading-[1.15] tracking-tight text-white sm:text-4xl lg:text-[42px]">
+                          <h1 className="mt-4 font-display text-3xl font-bold leading-[1.14] tracking-tight text-[#edecf2] sm:text-4xl lg:text-[42px]">
                             {brandConfig.heroTitlePrefix}{' '}
-                            <span className="text-[#5bb5b9]">{brandConfig.heroTitleHighlight}</span>{' '}
+                            <span className="text-[#5db8bb]">{brandConfig.heroTitleHighlight}</span>{' '}
                             {brandConfig.heroTitleSuffix}
                           </h1>
-                          <p className="mt-3.5 text-sm leading-relaxed text-slate-300 sm:text-base">
+                          <p className="mt-4 text-sm leading-relaxed text-slate-300 sm:text-base">
                             {brandConfig.heroSubtitle}
                           </p>
                         </div>
 
-                        <div className="mt-6 grid grid-cols-1 gap-3 border-t border-white/10 pt-5 sm:flex sm:flex-wrap sm:items-center">
+                        <div className="mt-7 grid grid-cols-1 gap-3 border-t border-white/10 pt-5 sm:grid-cols-2">
                           <button
                             type="button"
                             onClick={() => handleOpen3D(featuredProject.id)}
-                            className="cadco-btn-primary min-h-[44px] px-5 py-2.5 text-sm whitespace-nowrap"
+                            className="cadco-btn-primary min-h-[44px] w-full px-4 py-2.5 text-sm whitespace-nowrap"
                           >
                             <Box className="h-4 w-4 shrink-0" />
-                            {sectionCopy.heroPrimaryCta}
+                            <span className="truncate">{sectionCopy.heroPrimaryCta}</span>
                           </button>
                           <button
                             type="button"
                             onClick={() => setActiveView('certificates')}
-                            className="cadco-btn-secondary min-h-[44px] px-5 py-2.5 text-sm whitespace-nowrap"
+                            className="cadco-btn-secondary min-h-[44px] w-full px-4 py-2.5 text-sm whitespace-nowrap"
                           >
-                            <ShieldCheck className="h-4 w-4 shrink-0 text-[#5bb5b9]" />
-                            {sectionCopy.heroSecondaryCta}
+                            <ShieldCheck className="h-4 w-4 shrink-0 text-[#5db8bb]" />
+                            <span className="truncate">{sectionCopy.heroSecondaryCta}</span>
                           </button>
                         </div>
                       </div>
@@ -392,7 +408,7 @@ export function App() {
                           (mode === 'cad3d' || mode === 'auto');
 
                         return (
-                          <div className="relative h-[300px] overflow-hidden border-t border-white/10 bg-[#050608] sm:h-[340px] lg:col-span-6 lg:h-[400px] lg:border-t-0 lg:border-l">
+                          <div className="relative h-[300px] overflow-hidden border-t border-white/10 bg-[#050505] sm:h-[360px] lg:col-span-6 lg:h-[420px] lg:border-t-0 lg:border-l">
                             {showVideo && brandConfig.heroVideoFile ? (
                               <HeroVideoShowcase video={brandConfig.heroVideoFile} />
                             ) : showCustomCad && cadFile ? (
@@ -413,18 +429,18 @@ export function App() {
                   </section>
                 )}
 
-                {/* Filter & Search Toolbar */}
-                <div className="flex flex-col justify-between gap-4 border-b border-white/10 pb-5 sm:flex-row sm:items-center">
+                {/* Symmetrical Filter & Search Toolbar */}
+                <div className="flex flex-col justify-between gap-4 border-b border-white/10 pb-5 lg:flex-row lg:items-center">
                   <div className="flex flex-wrap gap-2">
                     {CATEGORIES.map((cat) => (
                       <button
                         key={cat}
                         type="button"
                         onClick={() => setSelectedCategory(cat)}
-                        className={`min-h-[38px] rounded-xl px-3.5 py-2 text-xs font-semibold whitespace-nowrap transition ${
+                        className={`min-h-[40px] rounded-xl px-3.5 py-2 text-xs font-semibold whitespace-nowrap transition ${
                           selectedCategory === cat
-                            ? 'bg-[#5bb5b9] text-slate-950'
-                            : 'border border-white/10 bg-[#0b0e13] text-slate-300 hover:border-[#5bb5b9]/40 hover:text-white'
+                            ? 'bg-[#5db8bb] text-slate-950 shadow-[0_0_16px_rgba(93,184,187,0.28)]'
+                            : 'border border-white/10 bg-[#0b0e13] text-slate-300 hover:border-[#5db8bb]/45 hover:text-[#edecf2]'
                         }`}
                       >
                         {CATEGORY_LABELS[cat]}
@@ -432,16 +448,16 @@ export function App() {
                     ))}
                   </div>
 
-                  <div className="relative w-full sm:w-72">
-                    <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <div className="relative w-full lg:w-72">
+                    <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                     <input
                       type="search"
                       name="catalog-search"
                       autoComplete="off"
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
-                      placeholder="Buscar trabajo, código, norma..."
-                      className="cadco-input w-full py-2 pr-4 pl-9 text-xs"
+                      placeholder="Buscar trabajo, código o norma..."
+                      className="cadco-input min-h-[40px] w-full py-2 pr-4 pl-10 text-xs"
                     />
                   </div>
                 </div>

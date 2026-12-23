@@ -5,7 +5,6 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
-  Expand,
   Image as ImageIcon,
   Layers,
   Link2,
@@ -45,7 +44,7 @@ export const ProjectInspectorModal: React.FC<ProjectInspectorModalProps> = ({ pr
 
   const projectShareUrl =
     typeof window !== 'undefined'
-      ? `${window.location.origin}${window.location.pathname}?project=${encodeURIComponent(project.code)}`
+      ? `${window.location.origin}${window.location.pathname}?proyecto=${encodeURIComponent(project.id)}`
       : undefined;
   const projectWhatsappUrl = buildWhatsAppUrl(
     whatsappNumber,
@@ -56,7 +55,6 @@ export const ProjectInspectorModal: React.FC<ProjectInspectorModalProps> = ({ pr
     activePhotoIndex > 0 ? 'photos' : '3d'
   );
   const [hasMounted3D, setHasMounted3D] = useState(activePhotoIndex === 0);
-  const [isFullscreenPhoto, setIsFullscreenPhoto] = useState(false);
 
   const coverPosterUrl = project.photos[0]?.imageDataUrl;
   const currentPhoto = project.photos[activePhotoIndex] ?? project.photos[0];
@@ -65,11 +63,7 @@ export const ProjectInspectorModal: React.FC<ProjectInspectorModalProps> = ({ pr
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (isFullscreenPhoto) {
-          setIsFullscreenPhoto(false);
-        } else {
-          onClose();
-        }
+        onClose();
       } else if (e.key === 'ArrowRight' && viewMode === 'photos' && project.photos.length > 0) {
         setActivePhotoIndex((activePhotoIndex + 1) % project.photos.length);
       } else if (e.key === 'ArrowLeft' && viewMode === 'photos' && project.photos.length > 0) {
@@ -78,7 +72,7 @@ export const ProjectInspectorModal: React.FC<ProjectInspectorModalProps> = ({ pr
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [activePhotoIndex, isFullscreenPhoto, onClose, project.photos.length, setActivePhotoIndex, viewMode]);
+  }, [activePhotoIndex, onClose, project.photos.length, setActivePhotoIndex, viewMode]);
 
   const handleCopyShareLink = async () => {
     const url = new URL(window.location.href);
@@ -97,19 +91,19 @@ export const ProjectInspectorModal: React.FC<ProjectInspectorModalProps> = ({ pr
         initial={{ opacity: 0, scale: 0.96, y: 12 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         transition={{ duration: 0.25 }}
-        className="flex max-h-[94vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-[#5bb5b9]/30 bg-[#0b0e13] shadow-2xl"
+        className="flex max-h-[92dvh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-[#5db8bb]/30 bg-[#0b0e13] shadow-2xl"
       >
         {/* Top Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 px-4 py-3.5 sm:px-6">
-          <div className="flex items-center gap-3">
-            <span className="rounded-md border border-[#5bb5b9]/40 bg-[#5bb5b9]/10 px-2.5 py-1 font-mono-tech text-xs font-semibold text-[#5bb5b9]">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 bg-[#070a0f]/80 px-4 py-3.5 sm:px-6">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="shrink-0 rounded-md border border-[#5db8bb]/40 bg-[#5db8bb]/10 px-2.5 py-1 font-mono-tech text-xs font-semibold text-[#5db8bb]">
               {project.code}
             </span>
-            <div>
-              <h2 className="font-display text-base font-bold text-white sm:text-xl">
+            <div className="min-w-0">
+              <h2 className="truncate font-display text-base font-bold text-[#edecf2] sm:text-xl">
                 {project.title}
               </h2>
-              <p className="text-xs text-slate-400">{project.subtitle}</p>
+              <p className="truncate text-xs text-slate-400">{project.subtitle}</p>
             </div>
           </div>
 
@@ -117,7 +111,7 @@ export const ProjectInspectorModal: React.FC<ProjectInspectorModalProps> = ({ pr
             <button
               type="button"
               onClick={handleCopyShareLink}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-[#5bb5b9]/50 hover:text-white"
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-medium text-[#edecf2] transition hover:border-[#5db8bb]/55 hover:text-[#5db8bb]"
             >
               {isCopied ? (
                 <>
@@ -126,8 +120,8 @@ export const ProjectInspectorModal: React.FC<ProjectInspectorModalProps> = ({ pr
                 </>
               ) : (
                 <>
-                  <Share2 className="h-3.5 w-3.5 text-[#5bb5b9]" />
-                  <span>Compartir Proyecto</span>
+                  <Share2 className="h-3.5 w-3.5 text-[#5db8bb]" />
+                  <span>Compartir</span>
                 </>
               )}
             </button>
@@ -135,7 +129,7 @@ export const ProjectInspectorModal: React.FC<ProjectInspectorModalProps> = ({ pr
               type="button"
               onClick={onClose}
               aria-label="Cerrar inspección"
-              className="rounded-lg border border-white/10 p-1.5 text-slate-400 transition hover:border-white/30 hover:text-white"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-white/10 text-slate-400 transition hover:border-white/30 hover:text-white"
             >
               <X className="h-5 w-5" />
             </button>
@@ -148,41 +142,35 @@ export const ProjectInspectorModal: React.FC<ProjectInspectorModalProps> = ({ pr
           <div className="flex flex-col border-b border-white/10 bg-[#070a0f] lg:col-span-7 lg:border-r lg:border-b-0">
             {/* Mode Switcher Bar */}
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-4 py-2.5">
-              <div className="inline-flex rounded-lg border border-white/10 bg-[#0b0e13] p-0.5">
+              <div className="grid w-full grid-cols-2 rounded-lg border border-white/10 bg-[#0b0e13] p-0.5 sm:inline-flex sm:w-auto">
                 <button
                   type="button"
                   onClick={() => {
                     setHasMounted3D(true);
                     setViewMode('3d');
                   }}
-                  className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition ${
+                  className={`inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition ${
                     viewMode === '3d'
-                      ? 'bg-[#5bb5b9] text-slate-950'
-                      : 'text-slate-400 hover:text-white'
+                      ? 'bg-[#5db8bb] text-slate-950'
+                      : 'text-slate-400 hover:text-[#edecf2]'
                   }`}
                 >
-                  <Box className="h-3.5 w-3.5" />
-                  Visor CAD 3D
+                  <Box className="h-3.5 w-3.5 shrink-0" />
+                  <span>Vista 3D</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setViewMode('photos')}
-                  className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition ${
+                  className={`inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition ${
                     viewMode === 'photos'
-                      ? 'bg-[#5bb5b9] text-slate-950'
-                      : 'text-slate-400 hover:text-white'
+                      ? 'bg-[#5db8bb] text-slate-950'
+                      : 'text-slate-400 hover:text-[#edecf2]'
                   }`}
                 >
-                  <ImageIcon className="h-3.5 w-3.5" />
-                  Galería & Planimetría ({project.photos.length})
+                  <ImageIcon className="h-3.5 w-3.5 shrink-0" />
+                  <span>Planos ({project.photos.length})</span>
                 </button>
               </div>
-
-              {viewMode === '3d' && (
-                <span className="font-mono-tech text-[11px] text-slate-400">
-                  Rotar: Click izq · Zoom: Rueda
-                </span>
-              )}
             </div>
 
             {/* Viewport */}
@@ -266,14 +254,6 @@ export const ProjectInspectorModal: React.FC<ProjectInspectorModalProps> = ({ pr
                       projectCode={project.code}
                       className="rounded-xl border border-white/10"
                     />
-                    <button
-                      type="button"
-                      onClick={() => setIsFullscreenPhoto(true)}
-                      aria-label="Ampliar imagen"
-                      className="absolute right-6 top-6 z-20 rounded-lg border border-white/15 bg-black/75 p-2 text-slate-200 backdrop-blur-md transition hover:border-[#5bb5b9] hover:text-[#5bb5b9]"
-                    >
-                      <Expand className="h-4 w-4" />
-                    </button>
                     {project.photos.length > 1 && (
                       <>
                         <button
@@ -283,8 +263,8 @@ export const ProjectInspectorModal: React.FC<ProjectInspectorModalProps> = ({ pr
                               (activePhotoIndex - 1 + project.photos.length) % project.photos.length
                             )
                           }
-                          aria-label="Foto anterior"
-                          className="absolute left-5 top-1/2 -translate-y-1/2 rounded-full border border-white/15 bg-black/70 p-2 text-white backdrop-blur-md transition hover:border-[#5bb5b9]"
+                          aria-label="Vista anterior"
+                          className="absolute left-5 top-1/2 z-20 -translate-y-1/2 rounded-full border border-white/15 bg-[#050505]/80 p-2 text-[#edecf2] backdrop-blur-md transition hover:border-[#5db8bb] hover:text-[#5db8bb]"
                         >
                           <ChevronLeft className="h-4 w-4" />
                         </button>
@@ -293,8 +273,8 @@ export const ProjectInspectorModal: React.FC<ProjectInspectorModalProps> = ({ pr
                           onClick={() =>
                             setActivePhotoIndex((activePhotoIndex + 1) % project.photos.length)
                           }
-                          aria-label="Siguiente foto"
-                          className="absolute right-5 top-1/2 -translate-y-1/2 rounded-full border border-white/15 bg-black/70 p-2 text-white backdrop-blur-md transition hover:border-[#5bb5b9]"
+                          aria-label="Siguiente vista"
+                          className="absolute right-5 top-1/2 z-20 -translate-y-1/2 rounded-full border border-white/15 bg-[#050505]/80 p-2 text-[#edecf2] backdrop-blur-md transition hover:border-[#5db8bb] hover:text-[#5db8bb]"
                         >
                           <ChevronRight className="h-4 w-4" />
                         </button>
@@ -434,40 +414,6 @@ export const ProjectInspectorModal: React.FC<ProjectInspectorModalProps> = ({ pr
           </div>
         </div>
       </motion.div>
-
-      {/* Fullscreen Lightbox */}
-      {isFullscreenPhoto && currentPhoto && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/95 p-4"
-          onClick={() => setIsFullscreenPhoto(false)}
-        >
-          <div
-            className="relative h-[85vh] w-full max-w-5xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <ZoomableTechnicalStage
-              key={`fs-${currentPhoto.id}`}
-              modelType={project.modelType}
-              photo={currentPhoto}
-              projectCode={project.code}
-              className="rounded-2xl border border-[#5bb5b9]/40"
-            />
-            <button
-              type="button"
-              onClick={() => setIsFullscreenPhoto(false)}
-              className="absolute right-4 top-4 z-20 rounded-xl border border-white/20 bg-black/80 p-2 text-white hover:border-[#5bb5b9]"
-            >
-              <X className="h-5 w-5" />
-            </button>
-            <div className="mt-3 flex items-center justify-between text-xs text-slate-300">
-              <span>
-                <strong className="text-white">{currentPhoto.title}</strong> — {currentPhoto.caption}
-              </span>
-              <span className="font-mono-tech text-[#5bb5b9]">{currentPhoto.drawingCode}</span>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 };

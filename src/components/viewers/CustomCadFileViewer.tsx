@@ -1,16 +1,15 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import * as OV from 'online-3d-viewer';
-import { Layers, RotateCcw, Zap } from 'lucide-react';
+import { Layers, RotateCcw } from 'lucide-react';
 import type { CustomCadFile } from '../../types';
+import { CadcoHexMark } from '../common/CadcoHexMark';
 import {
   exportOvModelToGlb,
   fetchFastGlbWithCache,
   fetchRawCadWithCache,
-  formatMb,
   getCachedGlb,
   getGlbFileName,
   getMemoryGlbSync,
-  isOcctCadFile,
   saveCachedGlb,
 } from '../../utils/cadCacheService';
 
@@ -163,13 +162,9 @@ export const CustomCadFileViewer: React.FC<CustomCadFileViewerProps> = ({
 
   const [showEdges, setShowEdges] = useState(false);
   const [phase, setPhase] = useState<LoadPhase>('checking');
-  const [loadSource, setLoadSource] = useState<LoadSource>(null);
   const [percent, setPercent] = useState<number | null>(null);
-  const [loadedBytes, setLoadedBytes] = useState(0);
-  const [totalBytes, setTotalBytes] = useState(0);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
-  const [showSpeedBadge, setShowSpeedBadge] = useState(false);
 
   const handleRetry = useCallback(() => {
     setReloadNonce((n) => n + 1);
@@ -180,7 +175,6 @@ export const CustomCadFileViewer: React.FC<CustomCadFileViewerProps> = ({
     if (!container) return;
 
     let disposed = false;
-    let badgeTimer: ReturnType<typeof setTimeout> | null = null;
     let cacheTimer: ReturnType<typeof setTimeout> | null = null;
 
     // Reset container safely
@@ -254,15 +248,7 @@ export const CustomCadFileViewer: React.FC<CustomCadFileViewerProps> = ({
           viewer.FitSphereToWindow(boundingSphere, false);
           applyStudioToneMapping(viewer);
 
-          setLoadSource(source);
           setPhase('ready');
-
-          if (source !== 'raw-cad' && !clean) {
-            setShowSpeedBadge(true);
-            badgeTimer = setTimeout(() => {
-              if (!disposed) setShowSpeedBadge(false);
-            }, 3200);
-          }
 
           // Persist compiled binary .glb in background idle time so future opens skip WASM entirely
           if (shouldCacheGlb && importResult?.model) {
@@ -292,11 +278,9 @@ export const CustomCadFileViewer: React.FC<CustomCadFileViewerProps> = ({
         onTextureLoaded: () => {
           if (!disposed) viewer.Render();
         },
-        onLoadError: (importError: { message?: string | null }) => {
+        onLoadError: () => {
           if (disposed) return;
-          setErrorMessage(
-            importError?.message || 'No se pudo procesar la geometría de este archivo 3D.'
-          );
+          setErrorMessage('No se pudo mostrar la vista 3D en este momento.');
           setPhase('error');
         },
       });
@@ -304,15 +288,11 @@ export const CustomCadFileViewer: React.FC<CustomCadFileViewerProps> = ({
 
     const runFastPath = async () => {
       setErrorMessage(null);
-      setLoadedBytes(0);
-      setTotalBytes(0);
       setPercent(null);
-      setShowSpeedBadge(false);
 
       // 1. Synchronous L1 memory cache hit (< 10ms)
       const memHit = getMemoryGlbSync(cadFile);
       if (memHit) {
-        setLoadSource('memory-glb');
         setPhase('visualizing');
         loadBufferIntoViewer(memHit, getGlbFileName(cadFile.name), 'memory-glb', false);
         return;
@@ -324,7 +304,6 @@ export const CustomCadFileViewer: React.FC<CustomCadFileViewerProps> = ({
       const idbHit = await getCachedGlb(cadFile);
       if (disposed) return;
       if (idbHit) {
-        setLoadSource(idbHit.source);
         setPhase('visualizing');
         loadBufferIntoViewer(idbHit.buffer, getGlbFileName(cadFile.name), idbHit.source, false);
         return;
@@ -334,11 +313,8 @@ export const CustomCadFileViewer: React.FC<CustomCadFileViewerProps> = ({
       if (cadFile.fastGlbUrl) {
         try {
           setPhase('downloading');
-          setLoadSource('cdn-glb');
           const glbBuffer = await fetchFastGlbWithCache(cadFile, (p) => {
             if (disposed) return;
-            setLoadedBytes(p.loadedBytes);
-            setTotalBytes(p.totalBytes);
             setPercent(p.percent);
           });
           if (disposed) return;
@@ -352,11 +328,8 @@ export const CustomCadFileViewer: React.FC<CustomCadFileViewerProps> = ({
       // 4. Fallback: stream original CAD file with real-time progress, then cache compiled GLB
       try {
         setPhase('downloading');
-        setLoadSource('raw-cad');
         const rawBuffer = await fetchRawCadWithCache(cadFile, (p) => {
           if (disposed) return;
-          setLoadedBytes(p.loadedBytes);
-          setTotalBytes(p.totalBytes);
           setPercent(p.percent);
         });
         if (disposed) return;
@@ -365,13 +338,9 @@ export const CustomCadFileViewer: React.FC<CustomCadFileViewerProps> = ({
           void saveCachedGlb(cadFile, rawBuffer);
         }
         loadBufferIntoViewer(rawBuffer, cadFile.name || 'modelo.step', 'raw-cad', !alreadyGlb);
-      } catch (err) {
+      } catch {
         if (disposed) return;
-        setErrorMessage(
-          err instanceof Error
-            ? err.message
-            : 'No se pudo descargar el modelo 3D. Verifica tu conexión.'
-        );
+        setErrorMessage('No se pudo cargar la vista 3D. Verifica tu conexión e inténtalo nuevamente.');
         setPhase('error');
       }
     };
@@ -380,7 +349,6 @@ export const CustomCadFileViewer: React.FC<CustomCadFileViewerProps> = ({
 
     return () => {
       disposed = true;
-      if (badgeTimer) clearTimeout(badgeTimer);
       if (cacheTimer) clearTimeout(cacheTimer);
       resizeObserver.disconnect();
       try {
@@ -408,41 +376,12 @@ export const CustomCadFileViewer: React.FC<CustomCadFileViewerProps> = ({
   }, [showEdges]);
 
   const isLoading = phase !== 'ready' && phase !== 'error';
-  const isRawOcct = loadSource === 'raw-cad' && isOcctCadFile(cadFile);
-
-  const phaseTitle =
-    phase === 'checking'
-      ? 'Verificando caché 3D…'
-      : phase === 'downloading'
-        ? loadSource === 'cdn-glb'
-          ? 'Descargando modelo rápido…'
-          : 'Descargando archivo CAD…'
-        : phase === 'parsing'
-          ? isRawOcct
-            ? 'Procesando sólidos B-Rep…'
-            : 'Preparando geometría 3D…'
-          : 'Generando vista PBR…';
-
-  const progressSubtitle =
-    phase === 'downloading' && loadedBytes > 0
-      ? totalBytes > 0
-        ? `${formatMb(loadedBytes)} / ${formatMb(totalBytes)} MB${percent !== null ? ` · ${percent}%` : ''}`
-        : `${formatMb(loadedBytes)} MB recibidos`
-      : phase === 'parsing' && isRawOcct
-        ? 'Primera carga: preparando caché local instantánea'
-        : phase === 'visualizing'
-          ? 'Aplicando iluminación de estudio'
-          : cadFile.name;
-
-  const speedBadgeLabel =
-    loadSource === 'memory-glb' || loadSource === 'idb-glb'
-      ? 'Caché instantánea'
-      : loadSource === 'cdn-glb'
-        ? 'GLB rápido'
-        : null;
 
   return (
-    <div className="relative h-full w-full overflow-hidden rounded-xl bg-[radial-gradient(ellipse_at_50%_42%,#3a424d_0%,#1d232c_55%,#0b0e13_100%)]">
+    <div
+      onContextMenu={(e) => e.preventDefault()}
+      className="cadco-protected-media relative h-full w-full overflow-hidden rounded-xl bg-[radial-gradient(ellipse_at_50%_42%,#3a424d_0%,#1d232c_55%,#0b0e13_100%)] select-none"
+    >
       {/* Subtle studio floor contact glow */}
       <div className="pointer-events-none absolute inset-x-10 bottom-4 h-10 rounded-full bg-black/45 blur-xl" />
 
@@ -454,57 +393,60 @@ export const CustomCadFileViewer: React.FC<CustomCadFileViewerProps> = ({
         }`}
       />
 
-      {/* CADCO Branded Progressive Loading Stage */}
+      {/* CADCO Branded Progressive Loading Stage (clean client-facing copy only) */}
       {isLoading && (
-        <div className="absolute inset-0 z-20 flex items-center justify-center bg-[#050608]/95 p-4">
+        <div className="absolute inset-0 z-20 flex items-center justify-center bg-[#050505]/95 p-4">
           {posterUrl && (
             <img
               src={posterUrl}
               alt=""
               aria-hidden="true"
-              className="pointer-events-none absolute inset-0 h-full w-full scale-105 object-cover opacity-25 blur-sm"
+              draggable={false}
+              className="pointer-events-none absolute inset-0 h-full w-full scale-105 object-cover opacity-20 blur-sm"
             />
           )}
-          <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(91,181,185,0.12)_0%,rgba(5,6,8,0.88)_72%)]" />
+          <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(93,184,187,0.12)_0%,rgba(5,5,5,0.9)_72%)]" />
 
-          <div className="relative w-full max-w-xs rounded-2xl border border-[#5bb5b9]/25 bg-[#0b0e13]/90 p-5 text-center shadow-[0_20px_50px_-15px_rgba(0,0,0,0.8)] backdrop-blur-md">
-            <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-xl border border-[#5bb5b9]/35 bg-[#5bb5b9]/10">
-              <div className="h-5 w-5 animate-spin rounded-full border-2 border-[#5bb5b9]/25 border-t-[#5bb5b9]" />
+          <div className="relative w-full max-w-[260px] rounded-2xl border border-[#5db8bb]/30 bg-[#0b0e13]/92 p-6 text-center shadow-[0_20px_50px_-15px_rgba(0,0,0,0.85)] backdrop-blur-md">
+            <div className="mx-auto mb-3.5 flex h-12 w-12 items-center justify-center rounded-xl border border-[#5db8bb]/35 bg-[#5db8bb]/10">
+              <CadcoHexMark className="h-7 w-7 animate-pulse" variant="solid" />
             </div>
 
-            <h4 className="font-display text-sm font-semibold text-white">{phaseTitle}</h4>
-            <p className="mt-1 truncate font-mono-tech text-[11px] text-[#5bb5b9]">
-              {progressSubtitle}
-            </p>
+            <h4 className="font-display text-sm font-semibold tracking-tight text-[#edecf2]">
+              Preparando vista 3D…
+            </h4>
 
             {/* Progress Track */}
-            <div className="mt-3.5 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+            <div className="mt-4 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
               {phase === 'downloading' && percent !== null ? (
                 <div
                   className="h-full rounded-full bg-gradient-to-r from-[#5bb5b9] to-[#2dd4bf] transition-[width] duration-150 ease-out"
-                  style={{ width: `${Math.max(4, percent)}%` }}
+                  style={{ width: `${Math.max(6, percent)}%` }}
                 />
               ) : (
-                <div className="h-full w-1/3 animate-pulse rounded-full bg-gradient-to-r from-[#5bb5b9]/40 via-[#5bb5b9] to-[#2dd4bf]" />
+                <div className="h-full w-2/5 animate-pulse rounded-full bg-gradient-to-r from-[#5bb5b9]/40 via-[#5db8bb] to-[#2dd4bf]" />
               )}
             </div>
 
-            <p className="mt-2.5 text-[10px] text-slate-400">
-              {cadFile.name}
-            </p>
+            {phase === 'downloading' && percent !== null && (
+              <p className="mt-2 font-mono-tech text-[11px] text-[#5db8bb]">{percent}%</p>
+            )}
           </div>
         </div>
       )}
 
       {/* Error Recovery Overlay */}
       {phase === 'error' && (
-        <div className="absolute inset-0 z-20 flex items-center justify-center bg-[#050608]/95 p-4">
-          <div className="w-full max-w-xs rounded-2xl border border-white/15 bg-[#0b0e13]/95 p-5 text-center backdrop-blur-md">
-            <h4 className="font-display text-sm font-semibold text-white">
-              Error al cargar el modelo 3D
+        <div className="absolute inset-0 z-20 flex items-center justify-center bg-[#050505]/95 p-4">
+          <div className="w-full max-w-xs rounded-2xl border border-white/15 bg-[#0b0e13]/95 p-6 text-center backdrop-blur-md">
+            <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-xl border border-white/10 bg-[#21232f]/60">
+              <CadcoHexMark className="h-6 w-6 opacity-70" variant="outline" />
+            </div>
+            <h4 className="font-display text-sm font-semibold text-[#edecf2]">
+              Vista 3D no disponible
             </h4>
             <p className="mt-1.5 text-xs leading-relaxed text-slate-400">
-              {errorMessage || 'Verifica tu conexión e intenta nuevamente.'}
+              {errorMessage || 'Verifica tu conexión e inténtalo nuevamente.'}
             </p>
             <button
               type="button"
@@ -518,35 +460,21 @@ export const CustomCadFileViewer: React.FC<CustomCadFileViewerProps> = ({
         </div>
       )}
 
-      {/* Transient Speed Cache Indicator */}
-      {!clean && phase === 'ready' && showSpeedBadge && speedBadgeLabel && (
-        <div className="pointer-events-none absolute top-3 right-3 z-20 inline-flex items-center gap-1 rounded-full border border-[#5bb5b9]/35 bg-black/75 px-2.5 py-1 font-mono-tech text-[10px] text-[#2dd4bf] backdrop-blur-sm">
-          <Zap className="h-3 w-3" />
-          <span>{speedBadgeLabel}</span>
-        </div>
-      )}
-
-      {/* Bottom Controls */}
+      {/* Minimal Client-Facing Edge Toggle */}
       {!clean && phase === 'ready' && (
-        <>
-          <div className="pointer-events-none absolute bottom-3 left-3 z-20 max-w-[65%] truncate rounded-lg border border-white/15 bg-black/75 px-3 py-1 font-mono-tech text-[11px] text-[#5bb5b9] backdrop-blur-sm">
-            Archivo 3D: {cadFile.name}
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setShowEdges((prev) => !prev)}
-            className={`absolute right-3 bottom-3 z-20 inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium backdrop-blur-sm transition ${
-              showEdges
-                ? 'border-[#5bb5b9] bg-[#5bb5b9]/20 text-[#5bb5b9]'
-                : 'border-white/15 bg-black/70 text-slate-200 hover:border-[#5bb5b9]/60 hover:text-white'
-            }`}
-            title="Mostrar u ocultar aristas CAD"
-          >
-            <Layers className="h-3.5 w-3.5" />
-            Aristas
-          </button>
-        </>
+        <button
+          type="button"
+          onClick={() => setShowEdges((prev) => !prev)}
+          className={`absolute right-3 bottom-3 z-20 inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium backdrop-blur-sm transition ${
+            showEdges
+              ? 'border-[#5db8bb] bg-[#5db8bb]/20 text-[#5db8bb]'
+              : 'border-white/15 bg-[#050505]/75 text-[#edecf2] hover:border-[#5db8bb]/60 hover:text-[#5db8bb]'
+          }`}
+          title="Mostrar u ocultar aristas"
+        >
+          <Layers className="h-3.5 w-3.5" />
+          Aristas
+        </button>
       )}
     </div>
   );

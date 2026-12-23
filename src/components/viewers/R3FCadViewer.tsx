@@ -20,7 +20,10 @@ export const R3FCadViewer: React.FC<R3FCadViewerProps> = ({
   compact = false,
 }) => {
   return (
-    <div className="relative h-full w-full overflow-hidden rounded-xl bg-gradient-to-b from-[#0b1017] to-[#050608]">
+    <div
+      onContextMenu={(e) => e.preventDefault()}
+      className="cadco-protected-media relative h-full w-full overflow-hidden rounded-xl bg-gradient-to-b from-[#0b1017] to-[#050505] select-none"
+    >
       <Canvas
         shadows
         dpr={[1, 2]}
@@ -30,7 +33,7 @@ export const R3FCadViewer: React.FC<R3FCadViewerProps> = ({
         <color attach="background" args={['#070a0f']} />
         <ambientLight intensity={0.75} />
         <directionalLight position={[6, 8, 5]} intensity={2.1} castShadow shadow-mapSize={[1024, 1024]} />
-        <directionalLight position={[-5, 4, -4]} intensity={1.1} color="#5bb5b9" />
+        <directionalLight position={[-5, 4, -4]} intensity={1.1} color="#5db8bb" />
         <pointLight position={[0, -3, 3]} intensity={0.6} color="#94a3b8" />
 
         <Suspense fallback={null}>
@@ -52,10 +55,10 @@ export const R3FCadViewer: React.FC<R3FCadViewerProps> = ({
             args={[14, 14]}
             cellSize={0.5}
             cellThickness={0.5}
-            cellColor="#1e293b"
+            cellColor="#21232f"
             sectionSize={2}
             sectionThickness={1}
-            sectionColor="#5bb5b9"
+            sectionColor="#5db8bb"
             fadeDistance={12}
             fadeStrength={1.5}
           />

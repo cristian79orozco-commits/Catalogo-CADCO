@@ -40,25 +40,32 @@ export const ProjectCard: React.FC<ProjectCardProps> = React.memo(
         onMouseEnter={handlePrefetch}
         onFocus={handlePrefetch}
         aria-label={`Abrir visualización completa de ${project.title}`}
-        className="cadco-card group flex cursor-pointer flex-col overflow-hidden text-left hover:-translate-y-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5bb5b9]"
+        className="cadco-card group flex h-full cursor-pointer flex-col overflow-hidden text-left hover:-translate-y-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5db8bb]"
       >
         {/* Visual Preview Area */}
-        <div className="relative aspect-[16/10] w-full overflow-hidden border-b border-white/10 bg-[#070a0f]">
+        <div
+          onContextMenu={(e) => e.preventDefault()}
+          className="cadco-protected-media relative aspect-[16/10] w-full overflow-hidden border-b border-white/10 bg-[#070a0f]"
+        >
           <TechnicalVisual
             modelType={project.modelType}
             photo={coverPhoto}
             projectCode={project.code}
             showOverlayBadge={false}
+            showWatermark={coverPhoto?.kind === 'blueprint'}
             className="transition duration-500 group-hover:scale-[1.03]"
           />
 
+          {/* Subtle bottom scrim for button contrast */}
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-[#050505]/85 via-[#050505]/35 to-transparent" />
+
           {/* Top Badges */}
-          <div className="absolute left-3 top-3 flex items-center gap-1.5">
-            <span className="rounded-md border border-[#5bb5b9]/40 bg-black/75 px-2 py-0.5 font-mono-tech text-[11px] font-semibold text-[#5bb5b9] backdrop-blur-sm">
+          <div className="absolute left-3 top-3 z-20 flex items-center gap-1.5">
+            <span className="rounded-md border border-[#5db8bb]/40 bg-[#050505]/80 px-2 py-0.5 font-mono-tech text-[11px] font-semibold text-[#5db8bb] backdrop-blur-sm">
               {project.code}
             </span>
             {project.featured && (
-              <span className="rounded-md bg-[#5bb5b9] px-2 py-0.5 text-[10px] font-bold tracking-wide text-slate-950 uppercase">
+              <span className="rounded-md bg-[#5db8bb] px-2 py-0.5 text-[10px] font-bold tracking-wide text-slate-950 uppercase">
                 Destacado
               </span>
             )}
@@ -71,8 +78,8 @@ export const ProjectCard: React.FC<ProjectCardProps> = React.memo(
               e.stopPropagation();
               onCopyLink(project.id);
             }}
-            title="Copiar link directo de este proyecto"
-            className="absolute right-3 top-3 inline-flex items-center gap-1 rounded-lg border border-white/15 bg-black/75 px-2.5 py-1 text-[11px] font-medium text-slate-200 backdrop-blur-sm transition hover:border-[#5bb5b9] hover:text-[#5bb5b9]"
+            title="Copiar enlace del proyecto"
+            className="absolute right-3 top-3 z-20 inline-flex items-center gap-1 rounded-lg border border-white/15 bg-[#050505]/80 px-2.5 py-1 text-[11px] font-medium text-[#edecf2] backdrop-blur-sm transition hover:border-[#5db8bb] hover:text-[#5db8bb]"
           >
             {isCopied ? (
               <>
@@ -82,23 +89,23 @@ export const ProjectCard: React.FC<ProjectCardProps> = React.memo(
             ) : (
               <>
                 <Share2 className="h-3 w-3" />
-                <span>Link</span>
+                <span>Compartir</span>
               </>
             )}
           </button>
 
-          {/* Bottom Quick Action Overlay */}
-          <div className="absolute inset-x-3 bottom-3 flex items-center justify-between gap-2">
+          {/* Symmetrical Bottom Quick Action Overlay */}
+          <div className="absolute inset-x-3 bottom-3 z-20 grid grid-cols-2 gap-2">
             <button
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
                 onOpen3D(project.id);
               }}
-              className="cadco-btn-primary h-9 min-w-0 flex-1 rounded-lg px-3 text-xs whitespace-nowrap sm:flex-initial"
+              className="cadco-btn-primary h-9 w-full min-w-0 rounded-lg px-3 text-xs whitespace-nowrap"
             >
               <Box className="h-3.5 w-3.5 shrink-0" />
-              <span className="truncate">Inspeccionar 3D</span>
+              <span className="truncate">Ver 3D</span>
             </button>
             <button
               type="button"
@@ -106,10 +113,10 @@ export const ProjectCard: React.FC<ProjectCardProps> = React.memo(
                 e.stopPropagation();
                 onOpenPhoto(project.id, 1);
               }}
-              className="cadco-btn-secondary h-9 min-w-0 flex-1 rounded-lg px-3 text-xs whitespace-nowrap sm:flex-initial"
+              className="cadco-btn-secondary h-9 w-full min-w-0 rounded-lg px-3 text-xs whitespace-nowrap"
             >
-              <ImageIcon className="h-3.5 w-3.5 shrink-0" />
-              <span className="truncate">Planimetría ({project.photos.length})</span>
+              <ImageIcon className="h-3.5 w-3.5 shrink-0 text-[#5db8bb]" />
+              <span className="truncate">Planos ({project.photos.length})</span>
             </button>
           </div>
         </div>
@@ -117,30 +124,30 @@ export const ProjectCard: React.FC<ProjectCardProps> = React.memo(
         {/* Card Content */}
         <div className="flex flex-1 flex-col justify-between p-5">
           <div>
-            <h3 className="font-display text-lg font-bold text-white transition group-hover:text-[#5bb5b9]">
+            <h3 className="font-display text-lg font-bold leading-snug text-[#edecf2] transition group-hover:text-[#5db8bb]">
               {project.title}
             </h3>
-            <p className="mt-0.5 text-xs font-medium text-slate-400">{project.subtitle}</p>
+            <p className="mt-1 text-xs font-medium text-slate-400">{project.subtitle}</p>
             <p className="mt-3 line-clamp-3 text-sm leading-relaxed text-slate-300">
               {project.quickSummary}
             </p>
           </div>
 
-          <div className="mt-4 space-y-3 border-t border-white/10 pt-3.5">
-            <div className="grid grid-cols-2 gap-2 text-xs">
-              <div>
+          <div className="mt-5 space-y-3 border-t border-white/10 pt-3.5">
+            <div className="grid grid-cols-2 gap-3 text-xs">
+              <div className="min-w-0">
                 <span className="block text-[10px] tracking-wider text-slate-500 uppercase">
                   Software
                 </span>
-                <span className="font-mono-tech text-[11px] text-slate-200">
+                <span className="block truncate font-mono-tech text-[11px] text-[#edecf2]">
                   {project.specs.software.split('+')[0].trim()}
                 </span>
               </div>
-              <div>
+              <div className="min-w-0">
                 <span className="block text-[10px] tracking-wider text-slate-500 uppercase">
                   Normativa
                 </span>
-                <span className="font-mono-tech text-[11px] text-[#5bb5b9]">
+                <span className="block truncate font-mono-tech text-[11px] text-[#5db8bb]">
                   {project.specs.norma.split('/')[0].trim()}
                 </span>
               </div>
@@ -148,10 +155,10 @@ export const ProjectCard: React.FC<ProjectCardProps> = React.memo(
 
             {project.solidworksModules.length > 0 && (
               <div className="flex flex-wrap gap-1.5">
-                {project.solidworksModules.slice(0, 4).map((skill) => (
+                {project.solidworksModules.slice(0, 3).map((skill) => (
                   <span
                     key={skill}
-                    className="rounded border border-white/10 bg-white/[0.03] px-2 py-0.5 text-[11px] text-slate-300"
+                    className="rounded-md border border-white/10 bg-[#21232f]/50 px-2 py-0.5 text-[11px] text-slate-300"
                   >
                     {skill}
                   </span>

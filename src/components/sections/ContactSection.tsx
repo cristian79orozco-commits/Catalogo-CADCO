@@ -42,17 +42,21 @@ export const ContactSection: React.FC = () => {
 
   return (
     <section id="contacto" className="py-2 sm:py-4">
-      <div className="grid gap-10 lg:grid-cols-12">
+      <div className="grid items-start gap-8 lg:grid-cols-12">
         <div className="lg:col-span-5">
-          <img
-            src="./cadco-logo.png"
-            alt={brandConfig.brandName}
-            className="h-14 w-auto rounded-lg border border-white/10 bg-black object-contain px-3 py-1.5"
-          />
-          <h2 className="mt-5 font-display text-3xl font-bold text-white">
+          <div className="inline-flex rounded-xl border border-[#5db8bb]/25 bg-[#050505] p-3">
+            <img
+              src="./cadco-logo.png"
+              alt={brandConfig.brandName}
+              draggable={false}
+              className="h-12 w-auto object-contain select-none"
+            />
+          </div>
+          <h2 className="mt-5 font-display text-3xl font-bold text-[#edecf2]">
             {brandConfig.contactTitle}
           </h2>
-          <p className="mt-3 text-sm leading-relaxed text-slate-300 sm:text-base">
+          <div className="cadco-divider-accent mt-4 h-px w-full" />
+          <p className="mt-4 text-sm leading-relaxed text-slate-300 sm:text-base">
             {brandConfig.contactSubtitle}
           </p>
 
