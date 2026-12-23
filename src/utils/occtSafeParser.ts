@@ -162,9 +162,92 @@ async function loadOcctAssets(
   return promise;
 }
 
+/**
+ * Replaces Emscripten embind's two dynamic `newFunc(Function, ...)` code generators
+ * inside occt-import-js@0.0.22 with static JavaScript closures so .STEP/.IGES/.BREP
+ * parsing runs cleanly under CADCO's strict CSP (NO 'unsafe-eval' required).
+ */
+function patchOcctForStrictCsp(jsText: string): string {
+  let out = jsText;
+
+  const craftStart = out.indexOf('function craftInvokerFunction(');
+  const craftEnd = out.indexOf('var ensureOverloadTable=');
+  if (craftStart === -1 || craftEnd === -1 || craftEnd <= craftStart) {
+    throw new Error('No se encontró craftInvokerFunction en occt-import-js.');
+  }
+
+  const craftReplacement =
+    'function craftInvokerFunction(humanName,argTypes,classType,cppInvokerFunc,cppTargetFunc){' +
+    'var argCount=argTypes.length;' +
+    'if(argCount<2){throwBindingError("argTypes array size mismatch! Must at least get return value and \'this\' types!");}' +
+    'var isClassMethodFunc=argTypes[1]!==null&&classType!==null;' +
+    'var needsDestructorStack=usesDestructorStack(argTypes);' +
+    'var returns=argTypes[0].name!=="void";' +
+    'var expectedArgs=argCount-2;' +
+    'var retType=argTypes[0];' +
+    'var classParam=argTypes[1];' +
+    'var invokerFn=function(){' +
+    'if(arguments.length!==expectedArgs){throwBindingError("function "+humanName+" called with "+arguments.length+" arguments, expected "+expectedArgs);}' +
+    'var destructors=needsDestructorStack?[]:null;' +
+    'var callArgs=[cppTargetFunc];' +
+    'var thisWired=null;' +
+    'if(isClassMethodFunc){thisWired=classParam["toWireType"](destructors,this);callArgs.push(thisWired);}' +
+    'var wiredArgs=[];' +
+    'for(var i=0;i<expectedArgs;++i){var w=argTypes[i+2]["toWireType"](destructors,arguments[i]);wiredArgs.push(w);callArgs.push(w);}' +
+    'var rv=cppInvokerFunc.apply(null,callArgs);' +
+    'if(needsDestructorStack){runDestructors(destructors);}' +
+    'else{' +
+    'if(isClassMethodFunc&&classParam.destructorFunction!==null){classParam.destructorFunction(thisWired);}' +
+    'for(var j=0;j<expectedArgs;++j){if(argTypes[j+2].destructorFunction!==null){argTypes[j+2].destructorFunction(wiredArgs[j]);}}' +
+    '}' +
+    'if(returns){return retType["fromWireType"](rv);}' +
+    '};' +
+    'return createNamedFunction(humanName,invokerFn);' +
+    '}';
+
+  out = out.slice(0, craftStart) + craftReplacement + out.slice(craftEnd);
+
+  const emvalStart = out.indexOf('var __emval_get_method_caller=');
+  const emvalEnd = out.indexOf('var __emval_get_property=');
+  if (emvalStart === -1 || emvalEnd === -1 || emvalEnd <= emvalStart) {
+    throw new Error('No se encontró __emval_get_method_caller en occt-import-js.');
+  }
+
+  const emvalReplacement =
+    'var __emval_get_method_caller=(argCount,argTypes,kind)=>{' +
+    'var types=emval_lookupTypes(argCount,argTypes);' +
+    'var retType=types.shift();' +
+    'argCount--;' +
+    'var invokerFunction=function(obj,func,destructorsRef,args){' +
+    'var offset=0;' +
+    'var callArgs=[];' +
+    'for(var i=0;i<argCount;++i){callArgs.push(types[i].readValueFromPointer(args+offset));offset+=types[i]["argPackAdvance"];}' +
+    'var rv=kind===1?Reflect.construct(func,callArgs):(kind===0?func.apply(obj,callArgs):func.apply(null,callArgs));' +
+    'if(!retType.isVoid){return emval_returnValue(retType,destructorsRef,rv);}' +
+    '};' +
+    'var functionName="methodCaller<("+types.map(function(t){return t.name;}).join(", ")+") => "+retType.name+">";' +
+    'return emval_addMethodCaller(createNamedFunction(functionName,invokerFunction));' +
+    '};';
+
+  out = out.slice(0, emvalStart) + emvalReplacement + out.slice(emvalEnd);
+
+  // Guard the legacy non-globalThis fallback without touching Function constructor
+  out = out.replace(
+    'return function(){return Function}()("return this")()',
+    'return self'
+  );
+
+  if (out.includes('newFunc(Function')) {
+    throw new Error('Quedó una llamada dinámica a Function en occt-import-js.');
+  }
+
+  return out;
+}
+
 function getOrCreateSafeWorkerUrl(jsText: string): string {
   if (cachedWorkerUrl) return cachedWorkerUrl;
-  const workerSource = `${jsText}
+  const cspSafeJs = patchOcctForStrictCsp(jsText);
+  const workerSource = `${cspSafeJs}
 ;
 onmessage = async function (ev) {
   try {
