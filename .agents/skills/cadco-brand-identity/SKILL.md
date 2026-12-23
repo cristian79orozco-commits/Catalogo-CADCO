@@ -170,6 +170,32 @@ Todo cambio, rediseño o nueva vista en **cualquier instancia** —tanto en el *
 
 ---
 
+## 12. Reglas de Ciberseguridad y Blindaje (Obligatorio)
+
+Todo desarrollo, ajuste visual, formulario, modal o cambio de base de datos en CADCO debe cumplir estrictamente la regla oficial [cadco-security.md](../../rules/cadco-security.md). Resumen de cumplimiento obligatorio:
+
+1. **Login y sesión de Admin Studio (`AdminStudioModal.tsx`, `src/lib/supabase.ts`):**
+   - Prohibido mostrar correos sugeridos (`admin@cadco.com`), pistas del proveedor (`Supabase`) o autocompletado en el login (`autoComplete="off"` / `new-password`, `data-lpignore`, `data-1p-ignore`, `name` neutros).
+   - Prohibido cerrar Admin Studio (`X`, `Escape`, clic fuera) dejando la sesión iniciada: mostrar siempre la confirmación **"Cierra tu sesión antes de salir"** ejecutando `logoutAdmin()`.
+   - Sesión de Supabase Auth exclusivamente en `sessionStorage`, validada en servidor con `supabase.auth.getUser()`, con escucha `onAuthStateChange`, auto-cierre tras 15 min de inactividad, bloqueo temporal de 60 s tras 5 fallos y errores genéricos anti-enumeración.
+   - No activar Captcha en Supabase sin integrar antes el widget/token en el login de Admin Studio.
+
+2. **Cero secretos y cero backdoors en cliente:**
+   - Prohibido reintroducir PIN hardcodeado (`adminPin`); `authenticateAdmin()` siempre falla cerrado (`return false`).
+   - Tokens sensibles (como `githubToken`) solo en memoria y borrados al cerrar sesión. Nunca exponer `.env`, `service_role` ni `sb_secret_`.
+
+3. **Blindaje de Supabase (`supabase/schema.sql`) y Storage:**
+   - RLS activo en toda tabla pública, políticas de escritura en `admin_users` y `system_heartbeat` en modo `AS RESTRICTIVE`, `GRANT` de menor privilegio (`anon` solo `SELECT` en tablas públicas del catálogo) y `(SELECT auth.uid())` en políticas.
+   - Funciones `SECURITY DEFINER` con `SET search_path` fijo: `is_cadco_admin()` solo para `authenticated`; `rls_auto_enable()` revocada a `PUBLIC/anon/authenticated`; `ping_keep_alive()` solo como excepción controlada de keep-alive (máx. 1 escritura / 6 h).
+   - Bucket `cadco-media` con límite de **50 MB** y `allowed_mime_types` seguro (bloquea HTML, SVG y JS).
+
+4. **Sanitización, validación y CSP (`src/utils/security.ts`, `index.html`):**
+   - Sanitizar snapshots (`localStorage`, `catalog-live.json`, backups `.json`) y validar extensiones/MIME/tamaño en subidas de imágenes, CAD y videos.
+   - Usar `buildSafeMailtoHref()` para `mailto:`, `rel="noopener noreferrer"` en todo `target="_blank"`, y mantener las etiquetas `<meta>` de `Content-Security-Policy` y `referrer` (`strict-origin-when-cross-origin`) en `index.html`.
+   - Prohibido introducir `dangerouslySetInnerHTML`, `eval()` o `new Function()`.
+
+---
+
 ## Checklist Rápido al Crear o Editar UI en CADCO
 
 1. ¿Usé `#050608` / `#0b0e13` / `#11161f` para fondos y `#5bb5b9` para acentos primarios sin introducir colores ajenos a la paleta?
@@ -178,3 +204,4 @@ Todo cambio, rediseño o nueva vista en **cualquier instancia** —tanto en el *
 4. ¿Las cards mantienen `rounded-2xl border-white/10 bg-[#0b0e13]/90` con el hover glow Teal oficial?
 5. ¿Los datos provienen de `useCatalogStore` / `catalogService.ts` respetando `supabase/schema.sql`, con fallbacks seguros y sin romper funcionalidades existentes?
 6. ¿La interfaz (cliente y administrador) es 100% responsive y usa las librerías oficiales del proyecto (`Tailwind CSS v4`, `@headlessui/react`, `framer-motion`, `lucide-react`, `sonner`)?
+7. ¿Cumple la regla [cadco-security.md](../../rules/cadco-security.md) (sin autocompletado en login, salida segura obligatoria, cero secretos/PIN, sanitización, `noopener noreferrer`, CSP intacta y RLS de menor privilegio)?
