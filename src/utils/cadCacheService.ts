@@ -79,6 +79,32 @@ export function getCadCacheKey(cadFile: CustomCadFile): string {
   return `url:${source}:v1`;
 }
 
+function getRawCacheKey(url: string): string {
+  if (url.startsWith('data:')) {
+    return `raw-data:${url.length}:${url.slice(0, 48)}:${url.slice(-48)}`;
+  }
+  return `raw-url:${url}`;
+}
+
+/**
+ * Seeds the L1 raw memory cache immediately after uploading or reading a local CAD file
+ * so optimization and 3D cover capture never re-download the same file from Storage.
+ */
+export function primeRawCadMemory(url: string, buffer: ArrayBuffer): void {
+  if (!url || !buffer || buffer.byteLength === 0) return;
+  setMemoryRaw(getRawCacheKey(url), buffer);
+}
+
+/**
+ * Copies an existing in-memory compiled GLB entry under a new CAD key (e.g. after fastGlbUrl is assigned).
+ */
+export function aliasMemoryGlb(sourceCad: CustomCadFile, targetCad: CustomCadFile): void {
+  const hit = getMemoryGlbSync(sourceCad);
+  if (hit) {
+    setMemoryGlb(getCadCacheKey(targetCad), hit);
+  }
+}
+
 export function getGlbFileName(originalName: string): string {
   const base = (originalName || 'modelo-cad').replace(/\.[^.]+$/, '');
   return `${base}.glb`;
@@ -397,31 +423,85 @@ export async function fetchFastGlbWithCache(
  */
 export async function fetchRawCadWithCache(
   cadFile: CustomCadFile,
-  onProgress?: (progress: CadDownloadProgress) => void
+  onProgress?: (progress: CadDownloadProgress) => void,
+  signal?: AbortSignal
 ): Promise<ArrayBuffer> {
   const url = cadFile.dataUrl;
-  const cached = memoryRawCache.get(url);
+  const cacheKey = getRawCacheKey(url);
+  const cached = memoryRawCache.get(cacheKey);
   if (cached) {
     onProgress?.({ loadedBytes: cached.byteLength, totalBytes: cached.byteLength, percent: 100 });
     return cached;
   }
 
-  const existing = inflightRawFetches.get(url);
-  if (existing) {
-    return existing;
+  if (!signal) {
+    const existing = inflightRawFetches.get(cacheKey);
+    if (existing) {
+      return existing;
+    }
   }
 
-  const promise = fetchArrayBufferWithProgress(url, onProgress)
+  const promise = fetchArrayBufferWithProgress(url, onProgress, signal)
     .then((buffer) => {
-      setMemoryRaw(url, buffer);
+      setMemoryRaw(cacheKey, buffer);
       return buffer;
     })
     .finally(() => {
-      inflightRawFetches.delete(url);
+      if (!signal) {
+        inflightRawFetches.delete(cacheKey);
+      }
     });
 
-  inflightRawFetches.set(url, promise);
+  if (!signal) {
+    inflightRawFetches.set(cacheKey, promise);
+  }
   return promise;
+}
+
+/**
+ * Verifies quickly that the occt-import-js CDN worker script is reachable before
+ * invoking online-3d-viewer's Importer (which can hang silently on unhandled Worker rejections).
+ */
+export async function ensureOcctRuntimeReachable(
+  timeoutMs = 12_000,
+  externalSignal?: AbortSignal
+): Promise<void> {
+  if (externalSignal?.aborted) {
+    throw new Error('Operación cancelada.');
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const onExternalAbort = () => controller.abort();
+  externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
+
+  try {
+    const res = await fetch(OCCT_BASE_URL + 'occt-import-js-worker.js', {
+      mode: 'cors',
+      cache: 'force-cache',
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      throw new Error(`El motor CAD (.STEP/.IGES) respondió con error HTTP ${res.status}.`);
+    }
+  } catch (err) {
+    if (externalSignal?.aborted) {
+      throw new Error('Operación cancelada.');
+    }
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw new Error(
+        'Tiempo agotado al conectar con el motor CAD (cdn.jsdelivr.net). Verifica tu conexión o bloqueadores.'
+      );
+    }
+    throw new Error(
+      err instanceof Error && err.message.startsWith('El motor CAD')
+        ? err.message
+        : 'No se pudo cargar el motor CAD (.STEP/.IGES) desde cdn.jsdelivr.net. Verifica tu red o extensiones.'
+    );
+  } finally {
+    clearTimeout(timer);
+    externalSignal?.removeEventListener('abort', onExternalAbort);
+  }
 }
 
 /**
@@ -488,7 +568,7 @@ export function prefetchCadModel(cadFile?: CustomCadFile): void {
       warmUpOcctRuntime();
     }
 
-    if (!memoryRawCache.has(cadFile.dataUrl) && !inflightRawFetches.has(cadFile.dataUrl)) {
+    if (!memoryRawCache.has(getRawCacheKey(cadFile.dataUrl)) && !inflightRawFetches.has(getRawCacheKey(cadFile.dataUrl))) {
       // Check known size first before pulling a huge raw file on hover
       void fetchRawCadWithCache(cadFile).catch(() => {});
     }
@@ -538,6 +618,179 @@ export async function exportOvModelToGlb(ovModel: unknown): Promise<ArrayBuffer 
   }
 }
 
+export interface CompiledGlbResult {
+  blob: Blob;
+  sizeKb: number;
+  fileName: string;
+}
+
+export interface CompileGlbDetailedResult {
+  result: CompiledGlbResult | null;
+  error: string | null;
+}
+
+export interface CompileGlbOptions {
+  timeoutMs?: number;
+  signal?: AbortSignal;
+}
+
+/**
+ * Parses any supported CAD file (.STEP/.IGES/.STL/.OBJ) via online-3d-viewer's importer
+ * with timeout, abort handling, and explicit error reporting.
+ * Reuses cached compiled .glb bytes when already available in L1/L2 memory.
+ */
+export async function compileCadFileToGlbDetailed(
+  cadFile: CustomCadFile,
+  onStage?: (stageLabel: string) => void,
+  options?: CompileGlbOptions
+): Promise<CompileGlbDetailedResult> {
+  const signal = options?.signal;
+  const timeoutMs = options?.timeoutMs ?? 45_000;
+
+  try {
+    if (signal?.aborted) {
+      return { result: null, error: 'Operación cancelada.' };
+    }
+
+    const fileName = cadFile.name || 'modelo.step';
+    const ext = getFileExtensionLower(fileName);
+    const glbFileName = getGlbFileName(fileName);
+
+    // Fast path: reuse already compiled GLB from L1 memory or L2 IndexedDB
+    const cachedHit = await getCachedGlb(cadFile);
+    if (cachedHit) {
+      const blob = new Blob([cachedHit.buffer], { type: 'model/gltf-binary' });
+      return {
+        result: {
+          blob,
+          sizeKb: Math.max(1, Math.round(blob.size / 1024)),
+          fileName: glbFileName,
+        },
+        error: null,
+      };
+    }
+
+    if (signal?.aborted) {
+      return { result: null, error: 'Operación cancelada.' };
+    }
+
+    onStage?.('Leyendo archivo CAD original…');
+    const buffer = await fetchRawCadWithCache(cadFile, undefined, signal);
+    if (ext === 'glb') {
+      const blob = new Blob([buffer], { type: 'model/gltf-binary' });
+      await saveCachedGlb({ ...cadFile }, buffer);
+      return {
+        result: { blob, sizeKb: Math.max(1, Math.round(blob.size / 1024)), fileName },
+        error: null,
+      };
+    }
+
+    if (isOcctCadFile(cadFile)) {
+      onStage?.('Verificando motor CAD (WASM)…');
+      await ensureOcctRuntimeReachable(12_000, signal);
+    }
+
+    onStage?.('Cargando motor CAD (WASM)…');
+    const OV = await import('online-3d-viewer');
+    if (signal?.aborted) {
+      return { result: null, error: 'Operación cancelada.' };
+    }
+
+    const file = new File([buffer], fileName, { type: 'application/octet-stream' });
+    const inputFiles = OV.InputFilesFromFileObjects([file]);
+
+    onStage?.('Procesando sólidos y generando malla 3D…');
+    const ovModel = await new Promise<unknown>((resolve, reject) => {
+      let settled = false;
+      const importer = new OV.Importer();
+      const settings = new OV.ImportSettings();
+
+      const cleanup = () => {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', onAbort);
+      };
+
+      const settleResolve = (val: unknown) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(val);
+      };
+
+      const settleReject = (err: Error) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(err);
+      };
+
+      const onAbort = () => {
+        settleReject(new Error('Optimización cancelada por el usuario.'));
+      };
+
+      const timer = setTimeout(() => {
+        settleReject(
+          new Error(
+            'La conversión CAD tardó demasiado (máx. 45 s). Reintenta o exporta la pieza como .GLB / .STL desde SolidWorks.'
+          )
+        );
+      }, timeoutMs);
+
+      signal?.addEventListener('abort', onAbort, { once: true });
+
+      try {
+        importer.ImportFiles(inputFiles, settings, {
+          onLoadStart: () => {},
+          onFileListProgress: () => {},
+          onFileLoadProgress: () => {},
+          onImportStart: () => {},
+          onSelectMainFile: (_names: string[], selectFile: (index: number) => void) => selectFile(0),
+          onImportSuccess: (result: { model: unknown }) => settleResolve(result.model),
+          onImportError: (err?: { message?: string | null }) =>
+            settleReject(new Error(err?.message || 'No se pudo procesar el archivo CAD.')),
+        });
+      } catch (err) {
+        settleReject(
+          err instanceof Error ? err : new Error('No se pudo iniciar el importador CAD.')
+        );
+      }
+    });
+
+    if (signal?.aborted) {
+      return { result: null, error: 'Operación cancelada.' };
+    }
+
+    onStage?.('Empaquetando modelo rápido .GLB…');
+    const glbBuffer = await exportOvModelToGlb(ovModel);
+    if (!glbBuffer) {
+      return {
+        result: null,
+        error: 'El archivo CAD se leyó, pero no generó geometría exportable a .GLB.',
+      };
+    }
+
+    const blob = new Blob([glbBuffer], { type: 'model/gltf-binary' });
+    await saveCachedGlb({ ...cadFile }, glbBuffer);
+
+    return {
+      result: {
+        blob,
+        sizeKb: Math.max(1, Math.round(blob.size / 1024)),
+        fileName: glbFileName,
+      },
+      error: null,
+    };
+  } catch (err) {
+    return {
+      result: null,
+      error:
+        err instanceof Error
+          ? err.message
+          : 'No se pudo compilar el archivo CAD a .GLB.',
+    };
+  }
+}
+
 /**
  * Parses any supported CAD file (.STEP/.IGES/.STL/.OBJ) via online-3d-viewer's importer
  * and compiles a ready-to-upload binary .glb Blob for instant first-visit loading on any device.
@@ -545,51 +798,7 @@ export async function exportOvModelToGlb(ovModel: unknown): Promise<ArrayBuffer 
 export async function compileCadFileToGlbBlob(
   cadFile: CustomCadFile,
   onStage?: (stageLabel: string) => void
-): Promise<{ blob: Blob; sizeKb: number; fileName: string } | null> {
-  try {
-    onStage?.('Descargando archivo CAD original…');
-    const buffer = await fetchRawCadWithCache(cadFile);
-    const fileName = cadFile.name || 'modelo.step';
-    const ext = getFileExtensionLower(fileName);
-    if (ext === 'glb') {
-      const blob = new Blob([buffer], { type: 'model/gltf-binary' });
-      return { blob, sizeKb: Math.max(1, Math.round(blob.size / 1024)), fileName };
-    }
-
-    onStage?.('Cargando motor CAD (WASM)…');
-    const OV = await import('online-3d-viewer');
-    const file = new File([buffer], fileName, { type: 'application/octet-stream' });
-    const inputFiles = OV.InputFilesFromFileObjects([file]);
-
-    onStage?.('Procesando sólidos y generando malla 3D…');
-    const ovModel = await new Promise<unknown>((resolve, reject) => {
-      const importer = new OV.Importer();
-      const settings = new OV.ImportSettings();
-      importer.ImportFiles(inputFiles, settings, {
-        onLoadStart: () => {},
-        onFileListProgress: () => {},
-        onFileLoadProgress: () => {},
-        onImportStart: () => {},
-        onSelectMainFile: (_names: string[], selectFile: (index: number) => void) => selectFile(0),
-        onImportSuccess: (result: { model: unknown }) => resolve(result.model),
-        onImportError: (err?: { message?: string | null }) =>
-          reject(new Error(err?.message || 'No se pudo procesar el archivo CAD.')),
-      });
-    });
-
-    onStage?.('Empaquetando modelo rápido .GLB…');
-    const glbBuffer = await exportOvModelToGlb(ovModel);
-    if (!glbBuffer) return null;
-
-    const blob = new Blob([glbBuffer], { type: 'model/gltf-binary' });
-    await saveCachedGlb({ ...cadFile }, glbBuffer);
-
-    return {
-      blob,
-      sizeKb: Math.max(1, Math.round(blob.size / 1024)),
-      fileName: getGlbFileName(fileName),
-    };
-  } catch {
-    return null;
-  }
+): Promise<CompiledGlbResult | null> {
+  const { result } = await compileCadFileToGlbDetailed(cadFile, onStage);
+  return result;
 }

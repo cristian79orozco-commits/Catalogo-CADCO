@@ -1,12 +1,17 @@
 import * as OV from 'online-3d-viewer';
 import type { CustomCadFile } from '../types';
 import {
+  ensureOcctRuntimeReachable,
+  exportOvModelToGlb,
   fetchFastGlbWithCache,
   fetchRawCadWithCache,
   getCadCacheKey,
   getCachedGlb,
+  getFileExtensionLower,
   getGlbFileName,
   getMemoryGlbSync,
+  isOcctCadFile,
+  saveCachedGlb,
 } from './cadCacheService';
 
 type StudioFace = 'posx' | 'negx' | 'posy' | 'negy' | 'posz' | 'negz';
@@ -262,47 +267,97 @@ export async function compositeViewerToWebpBlob(
   }
 }
 
+export interface CapturePreviewDetailedResult {
+  blob: Blob | null;
+  error: string | null;
+}
+
+export interface CapturePreviewOptions {
+  timeoutMs?: number;
+  signal?: AbortSignal;
+}
+
 async function resolveCadBufferForPreview(
   cadFile: CustomCadFile,
-  onStage?: (stage: string) => void
-): Promise<{ buffer: ArrayBuffer; fileName: string } | null> {
+  onStage?: (stage: string) => void,
+  signal?: AbortSignal
+): Promise<{ buffer: ArrayBuffer; fileName: string; fromGlb: boolean } | null> {
   const memHit = getMemoryGlbSync(cadFile);
   if (memHit) {
-    return { buffer: memHit, fileName: getGlbFileName(cadFile.name) };
+    return { buffer: memHit, fileName: getGlbFileName(cadFile.name), fromGlb: true };
   }
 
   const idbHit = await getCachedGlb(cadFile);
   if (idbHit) {
-    return { buffer: idbHit.buffer, fileName: getGlbFileName(cadFile.name) };
+    return { buffer: idbHit.buffer, fileName: getGlbFileName(cadFile.name), fromGlb: true };
   }
 
   if (cadFile.fastGlbUrl) {
     try {
       onStage?.('Descargando modelo 3D rápido…');
       const glbBuffer = await fetchFastGlbWithCache(cadFile);
-      return { buffer: glbBuffer, fileName: getGlbFileName(cadFile.name) };
+      return { buffer: glbBuffer, fileName: getGlbFileName(cadFile.name), fromGlb: true };
     } catch {
       // Fallback to raw CAD file below
     }
   }
 
   try {
-    onStage?.('Descargando archivo CAD…');
-    const rawBuffer = await fetchRawCadWithCache(cadFile);
-    return { buffer: rawBuffer, fileName: cadFile.name || 'modelo.step' };
+    onStage?.('Leyendo archivo CAD…');
+    const rawBuffer = await fetchRawCadWithCache(cadFile, undefined, signal);
+    const alreadyGlb = getFileExtensionLower(cadFile.name || '') === 'glb';
+    return {
+      buffer: rawBuffer,
+      fileName: cadFile.name || 'modelo.step',
+      fromGlb: alreadyGlb,
+    };
   } catch {
     return null;
   }
 }
 
-async function renderOffscreenPreviewBlob(
+async function renderOffscreenPreviewDetailed(
   cadFile: CustomCadFile,
-  onStage?: (stage: string) => void
-): Promise<Blob | null> {
-  if (typeof document === 'undefined') return null;
+  onStage?: (stage: string) => void,
+  options?: CapturePreviewOptions
+): Promise<CapturePreviewDetailedResult> {
+  if (typeof document === 'undefined') {
+    return { blob: null, error: 'Entorno de navegador no disponible.' };
+  }
 
-  const resolved = await resolveCadBufferForPreview(cadFile, onStage);
-  if (!resolved) return null;
+  const signal = options?.signal;
+  if (signal?.aborted) {
+    return { blob: null, error: 'Captura cancelada.' };
+  }
+
+  const resolved = await resolveCadBufferForPreview(cadFile, onStage, signal);
+  if (!resolved) {
+    return {
+      blob: null,
+      error: signal?.aborted
+        ? 'Captura cancelada.'
+        : 'No se pudo leer el archivo CAD para capturar la portada.',
+    };
+  }
+
+  if (!resolved.fromGlb && isOcctCadFile(cadFile)) {
+    try {
+      onStage?.('Verificando motor CAD (WASM)…');
+      await ensureOcctRuntimeReachable(12_000, signal);
+    } catch (err) {
+      return {
+        blob: null,
+        error:
+          err instanceof Error
+            ? err.message
+            : 'No se pudo cargar el motor CAD (.STEP/.IGES).',
+      };
+    }
+  }
+
+  if (signal?.aborted) {
+    return { blob: null, error: 'Captura cancelada.' };
+  }
 
   onStage?.('Renderizando vista previa 3D…');
 
@@ -327,6 +382,15 @@ async function renderOffscreenPreviewBlob(
   let modelLoader: OV.ThreeModelLoader | null = null;
 
   try {
+    // Check WebGL availability cleanly before initializing Three.js/OV viewer
+    const testGl = canvas.getContext('webgl2') || canvas.getContext('webgl');
+    if (!testGl) {
+      return {
+        blob: null,
+        error: 'WebGL no está disponible en este dispositivo/pestaña para renderizar la portada 3D.',
+      };
+    }
+
     viewer = new OV.Viewer();
     viewer.Init(canvas);
     viewer.Resize(PREVIEW_WIDTH, PREVIEW_HEIGHT);
@@ -344,15 +408,35 @@ async function renderOffscreenPreviewBlob(
     settings.defaultLineColor = new OV.RGBColor(51, 65, 85);
 
     const activeViewer = viewer;
-    const blob = await new Promise<Blob | null>((resolve) => {
+    const timeoutMs = options?.timeoutMs ?? (resolved.fromGlb ? 18_000 : 45_000);
+
+    return await new Promise<CapturePreviewDetailedResult>((resolve) => {
       let settled = false;
-      const done = (val: Blob | null) => {
+      let timeoutId: ReturnType<typeof setTimeout> | null = null;
+
+      const onAbort = () => {
+        done({ blob: null, error: 'Captura cancelada por el usuario.' });
+      };
+
+      const done = (val: CapturePreviewDetailedResult) => {
         if (settled) return;
         settled = true;
+        if (timeoutId) clearTimeout(timeoutId);
+        signal?.removeEventListener('abort', onAbort);
         resolve(val);
       };
 
-      const timeout = setTimeout(() => done(null), 30000);
+      signal?.addEventListener('abort', onAbort, { once: true });
+      timeoutId = setTimeout(
+        () =>
+          done({
+            blob: null,
+            error: resolved.fromGlb
+              ? 'La renderización de la portada 3D tardó demasiado.'
+              : 'Tiempo agotado al procesar el modelo .STEP/.IGES (máx. 45 s). Genera primero el GLB rápido o exporta como .GLB/.STL.',
+          }),
+        timeoutMs
+      );
 
       modelLoader!.LoadModel(inputFiles, settings, {
         onLoadStart: () => {},
@@ -360,8 +444,17 @@ async function renderOffscreenPreviewBlob(
         onFileLoadProgress: () => {},
         onImportStart: () => {},
         onVisualizationStart: () => {},
-        onModelFinished: (_importResult: unknown, threeObject: unknown) => {
+        onModelFinished: (importResult: { model?: unknown }, threeObject: unknown) => {
           try {
+            // Single-pass optimization: cache compiled GLB from the already-parsed model
+            if (!resolved.fromGlb && !cadFile.fastGlbUrl && importResult?.model) {
+              void exportOvModelToGlb(importResult.model).then((glbBuffer) => {
+                if (glbBuffer) {
+                  void saveCachedGlb(cadFile, glbBuffer);
+                }
+              });
+            }
+
             activeViewer.SetMainObject(threeObject);
             const boundingSphere = activeViewer.GetBoundingSphere(() => true);
             activeViewer.AdjustClippingPlanesToSphere(boundingSphere);
@@ -376,13 +469,24 @@ async function renderOffscreenPreviewBlob(
                 PREVIEW_HEIGHT,
                 PREVIEW_QUALITY
               ).then((result) => {
-                clearTimeout(timeout);
-                done(result);
+                if (!result) {
+                  done({
+                    blob: null,
+                    error: 'No se pudo exportar la captura de pantalla del canvas WebGL.',
+                  });
+                  return;
+                }
+                done({ blob: result, error: null });
               });
             });
-          } catch {
-            clearTimeout(timeout);
-            done(null);
+          } catch (err) {
+            done({
+              blob: null,
+              error:
+                err instanceof Error
+                  ? err.message
+                  : 'Error al encuadrar el modelo 3D para la captura.',
+            });
           }
         },
         onTextureLoaded: () => {
@@ -393,15 +497,18 @@ async function renderOffscreenPreviewBlob(
           }
         },
         onLoadError: () => {
-          clearTimeout(timeout);
-          done(null);
+          done({
+            blob: null,
+            error: 'El visor 3D no pudo interpretar este archivo CAD.',
+          });
         },
       });
     });
-
-    return blob;
-  } catch {
-    return null;
+  } catch (err) {
+    return {
+      blob: null,
+      error: err instanceof Error ? err.message : 'Error inesperado al capturar la portada 3D.',
+    };
   } finally {
     try {
       modelLoader?.Destroy();
@@ -418,6 +525,30 @@ async function renderOffscreenPreviewBlob(
 }
 
 /**
+ * Generates a studio-lit 16:10 .webp preview screenshot of any CustomCadFile with detailed errors.
+ * Runs through a strict single-context FIFO queue so mobile GPUs never run out of WebGL contexts.
+ */
+export function captureCadFilePreviewDetailed(
+  cadFile: CustomCadFile,
+  onStage?: (stage: string) => void,
+  options?: CapturePreviewOptions
+): Promise<CapturePreviewDetailedResult> {
+  return new Promise<CapturePreviewDetailedResult>((resolve) => {
+    queueTail = queueTail
+      .then(async () => {
+        const result = await renderOffscreenPreviewDetailed(cadFile, onStage, options);
+        resolve(result);
+      })
+      .catch((err) => {
+        resolve({
+          blob: null,
+          error: err instanceof Error ? err.message : 'Error al capturar la portada 3D.',
+        });
+      });
+  });
+}
+
+/**
  * Generates a studio-lit 16:10 .webp preview screenshot of any CustomCadFile.
  * Runs through a strict single-context FIFO queue so mobile GPUs never run out of WebGL contexts.
  */
@@ -425,16 +556,7 @@ export function captureCadFilePreviewBlob(
   cadFile: CustomCadFile,
   onStage?: (stage: string) => void
 ): Promise<Blob | null> {
-  return new Promise<Blob | null>((resolve) => {
-    queueTail = queueTail
-      .then(async () => {
-        const result = await renderOffscreenPreviewBlob(cadFile, onStage);
-        resolve(result);
-      })
-      .catch(() => {
-        resolve(null);
-      });
-  });
+  return captureCadFilePreviewDetailed(cadFile, onStage).then((res) => res.blob);
 }
 
 export function getMemoryPreviewUrlSync(cadFile?: CustomCadFile): string | null {

@@ -1,10 +1,24 @@
 export interface OptimizedCadResult {
   name: string;
   dataUrl: string;
+  blob: Blob;
   originalSizeKb: number;
   optimizedSizeKb: number;
   savingsPercent: number;
   methodLabel: string;
+}
+
+export interface OptimizeCadOptions {
+  skipDataUrl?: boolean;
+}
+
+function getCleanCadMime(ext: string): string {
+  if (ext === 'glb') return 'model/gltf-binary';
+  if (ext === 'gltf') return 'model/gltf+json';
+  if (ext === 'step' || ext === 'stp') return 'application/step';
+  if (ext === 'stl') return 'model/stl';
+  if (ext === 'obj') return 'text/plain';
+  return 'application/octet-stream';
 }
 
 export const MAX_CAD_FILE_BYTES = 50 * 1024 * 1024; // 50 MB
@@ -96,13 +110,17 @@ function minifyTextCad(text: string, ext: string): string {
  * - .STEP/.STP/.OBJ -> Minified text (-20% to -45% size)
  * - .GLB/.GLTF/Binary .STL/.3DS -> Preserved directly for Supabase Storage CDN
  */
-export async function optimizeCadFile(file: File): Promise<OptimizedCadResult> {
+export async function optimizeCadFile(
+  file: File,
+  options?: OptimizeCadOptions
+): Promise<OptimizedCadResult> {
   if (file.size > MAX_CAD_FILE_BYTES) {
     throw new Error('El archivo 3D supera el límite máximo de 50 MB.');
   }
 
   const originalSizeKb = Math.max(1, Math.round(file.size / 1024));
   const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
+  const mime = getCleanCadMime(ext);
 
   if (ext === 'stl') {
     const head = await file.slice(0, 512).text();
@@ -110,8 +128,8 @@ export async function optimizeCadFile(file: File): Promise<OptimizedCadResult> {
       const fullText = await file.text();
       const binaryBuf = convertAsciiStlToBinary(fullText);
       if (binaryBuf && binaryBuf.byteLength < file.size) {
-        const blob = new Blob([binaryBuf], { type: 'application/octet-stream' });
-        const dataUrl = await blobToDataUrl(blob);
+        const blob = new Blob([binaryBuf], { type: 'model/stl' });
+        const dataUrl = options?.skipDataUrl ? '' : await blobToDataUrl(blob);
         const optimizedSizeKb = Math.max(1, Math.round(blob.size / 1024));
         const savingsPercent = Math.max(
           0,
@@ -120,6 +138,7 @@ export async function optimizeCadFile(file: File): Promise<OptimizedCadResult> {
         return {
           name: file.name,
           dataUrl,
+          blob,
           originalSizeKb,
           optimizedSizeKb,
           savingsPercent,
@@ -132,9 +151,9 @@ export async function optimizeCadFile(file: File): Promise<OptimizedCadResult> {
   if ((ext === 'step' || ext === 'stp' || ext === 'obj') && file.size <= 35 * 1024 * 1024) {
     const text = await file.text();
     const minified = minifyTextCad(text, ext);
-    const blob = new Blob([minified], { type: 'text/plain;charset=utf-8' });
+    const blob = new Blob([minified], { type: mime });
     if (blob.size < file.size) {
-      const dataUrl = await blobToDataUrl(blob);
+      const dataUrl = options?.skipDataUrl ? '' : await blobToDataUrl(blob);
       const optimizedSizeKb = Math.max(1, Math.round(blob.size / 1024));
       const savingsPercent = Math.max(
         0,
@@ -143,6 +162,7 @@ export async function optimizeCadFile(file: File): Promise<OptimizedCadResult> {
       return {
         name: file.name,
         dataUrl,
+        blob,
         originalSizeKb,
         optimizedSizeKb,
         savingsPercent,
@@ -151,10 +171,12 @@ export async function optimizeCadFile(file: File): Promise<OptimizedCadResult> {
     }
   }
 
-  const dataUrl = await blobToDataUrl(file);
+  const blob = new Blob([await file.arrayBuffer()], { type: mime });
+  const dataUrl = options?.skipDataUrl ? '' : await blobToDataUrl(blob);
   return {
     name: file.name,
     dataUrl,
+    blob,
     originalSizeKb,
     optimizedSizeKb: originalSizeKb,
     savingsPercent: 0,

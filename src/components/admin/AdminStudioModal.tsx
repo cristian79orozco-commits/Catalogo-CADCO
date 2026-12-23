@@ -9,6 +9,7 @@ import {
 import { AnimatePresence, motion } from 'framer-motion';
 import { toast } from 'sonner';
 import {
+  AlertCircle,
   ArrowLeft,
   Award,
   Box,
@@ -24,6 +25,7 @@ import {
   ImagePlus,
   KeyRound,
   Layers,
+  Loader2,
   Lock,
   LogOut,
   Mail,
@@ -45,13 +47,15 @@ import { isSupabaseConfigured } from '../../lib/supabase';
 import { useCatalogStore } from '../../store/useCatalogStore';
 import { convertImageToWebp } from '../../utils/imageConverter';
 import { optimizeCadFile } from '../../utils/cadOptimizer';
-import { uploadBlobToSupabaseStorage } from '../../services/storageService';
+import { uploadBlobToSupabaseStorageDetailed } from '../../services/storageService';
 import {
-  compileCadFileToGlbBlob,
+  aliasMemoryGlb,
+  compileCadFileToGlbDetailed,
   getFileExtensionLower,
+  primeRawCadMemory,
 } from '../../utils/cadCacheService';
 import {
-  captureCadFilePreviewBlob,
+  captureCadFilePreviewDetailed,
   getPreviewFileName,
 } from '../../utils/cadSnapshotGenerator';
 import { optimizeVideoForHero } from '../../utils/videoOptimizer';
@@ -185,9 +189,11 @@ export const AdminStudioModal: React.FC = () => {
   const [draftTracks, setDraftTracks] = useState<CertificationTrack[]>(trainingTracks);
   const [isBrandDirty, setIsBrandDirty] = useState(false);
   const [videoProgress, setVideoProgress] = useState<number | null>(null);
-  const [isOptimizingCad, setIsOptimizingCad] = useState(false);
-  const [cadOptimizeStatus, setCadOptimizeStatus] = useState<string | null>(null);
-  const [isCapturingPreview, setIsCapturingPreview] = useState(false);
+  const [cadTask, setCadTask] = useState<{
+    kind: 'upload' | 'optimize' | 'preview';
+    status: string;
+  } | null>(null);
+  const [cadTaskError, setCadTaskError] = useState<string | null>(null);
   const [batchPreviewProgress, setBatchPreviewProgress] = useState<string | null>(null);
   const [showCategoryManager, setShowCategoryManager] = useState(false);
   const [newSkillInput, setNewSkillInput] = useState('');
@@ -198,11 +204,30 @@ export const AdminStudioModal: React.FC = () => {
   const [publishError, setPublishError] = useState<string | null>(null);
 
   const backupInputRef = useRef<HTMLInputElement>(null);
+  const cadAbortRef = useRef<AbortController | null>(null);
+  const cadOpTokenRef = useRef(0);
   const logoutHandlerRef = useRef<(reason?: string) => Promise<void>>(async () => {});
 
+  const isCadBusy = cadTask !== null;
+  const isOptimizingCad = cadTask?.kind === 'optimize';
+  const isCapturingPreview = cadTask?.kind === 'preview';
   const hasUnsavedChanges = Boolean(isBrandDirty || editingProject || editingCert);
 
+  const cancelCadTask = (silent = false) => {
+    cadOpTokenRef.current += 1;
+    if (cadAbortRef.current) {
+      cadAbortRef.current.abort();
+      cadAbortRef.current = null;
+    }
+    setCadTask(null);
+    if (!silent) {
+      setCadTaskError('Operación 3D cancelada.');
+    }
+  };
+
   const resetLocalAdminState = () => {
+    cancelCadTask(true);
+    setCadTaskError(null);
     setEmailInput('');
     setPasswordInput('');
     setShowPassword(false);
@@ -427,11 +452,19 @@ export const AdminStudioModal: React.FC = () => {
     }
   };
 
-  const processCadFileUpload = async (file: File): Promise<CustomCadFile | null> => {
+  const processCadFileUpload = async (
+    file: File,
+    folder: 'models' | 'hero-models',
+    onStage?: (status: string) => void
+  ): Promise<CustomCadFile | null> => {
     setSaveError(null);
+    setCadTaskError(null);
     try {
       validateCadUploadFile(file);
-      const optimized = await optimizeCadFile(file);
+      onStage?.('Validando y optimizando archivo CAD…');
+      const useDirectStorage = isSupabaseConfigured;
+      const optimized = await optimizeCadFile(file, { skipDataUrl: useDirectStorage });
+
       if (optimized.savingsPercent > 0) {
         setConversionStatus(
           `${optimized.methodLabel} (${optimized.name}): ${optimized.originalSizeKb}KB → ${optimized.optimizedSizeKb}KB (-${optimized.savingsPercent}%)`
@@ -441,17 +474,55 @@ export const AdminStudioModal: React.FC = () => {
           `Modelo 3D listo (${optimized.name}): ${optimized.optimizedSizeKb}KB`
         );
       }
+
+      const rawBuffer = await optimized.blob.arrayBuffer();
+      let finalUrl = optimized.dataUrl;
+
+      if (useDirectStorage) {
+        onStage?.(`Subiendo ${optimized.name} (${optimized.optimizedSizeKb} KB) a Storage…`);
+        const upload = await uploadBlobToSupabaseStorageDetailed(
+          optimized.blob,
+          folder,
+          optimized.name
+        );
+        if (upload.url) {
+          finalUrl = upload.url;
+        } else if (optimized.blob.size <= 8 * 1024 * 1024) {
+          // Small-file fallback if Storage temporarily fails
+          finalUrl = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onerror = () => reject(new Error(upload.error || 'No se pudo leer el archivo CAD.'));
+            reader.onload = () => resolve(String(reader.result || ''));
+            reader.readAsDataURL(optimized.blob);
+          });
+          setCadTaskError(
+            upload.error
+              ? `Se adjuntó localmente, pero falló la subida a Storage: ${upload.error}`
+              : 'Se adjuntó localmente; vuelve a guardar para subirlo a Storage.'
+          );
+        } else {
+          const msg = upload.error || 'No se pudo subir el modelo 3D a Supabase Storage.';
+          setCadTaskError(msg);
+          notifyError(msg);
+          return null;
+        }
+      }
+
+      // Seed L1 memory cache so GLB optimization and preview capture never re-download
+      primeRawCadMemory(finalUrl, rawBuffer);
+
       return {
         name: optimized.name,
-        dataUrl: optimized.dataUrl,
+        dataUrl: finalUrl,
         sizeKb: optimized.optimizedSizeKb,
       };
     } catch (err) {
-      notifyError(
+      const msg =
         err instanceof Error
           ? err.message
-          : 'El archivo 3D supera el límite de 50 MB o no se pudo procesar.'
-      );
+          : 'El archivo 3D supera el límite de 50 MB o no se pudo procesar.';
+      setCadTaskError(msg);
+      notifyError(msg);
       return null;
     }
   };
@@ -467,82 +538,128 @@ export const AdminStudioModal: React.FC = () => {
     folder: 'models' | 'hero-models',
     onSuccess: (nextCad: CustomCadFile) => void
   ) => {
-    if (isOptimizingCad) return;
-    setIsOptimizingCad(true);
-    setCadOptimizeStatus('Iniciando compilación GLB…');
+    if (isCadBusy) return;
+    const token = ++cadOpTokenRef.current;
+    const controller = new AbortController();
+    cadAbortRef.current = controller;
+
+    setCadTaskError(null);
+    setCadTask({ kind: 'optimize', status: 'Iniciando compilación GLB…' });
     try {
-      const compiled = await compileCadFileToGlbBlob(cadFile, (stage) => {
-        setCadOptimizeStatus(stage);
-      });
+      const { result: compiled, error: compileError } = await compileCadFileToGlbDetailed(
+        cadFile,
+        (stage) => {
+          if (cadOpTokenRef.current === token) {
+            setCadTask({ kind: 'optimize', status: stage });
+          }
+        },
+        { signal: controller.signal, timeoutMs: 45_000 }
+      );
+      if (cadOpTokenRef.current !== token) return;
       if (!compiled) {
-        notifyError('No se pudo generar la versión GLB rápida para este archivo.');
+        const msg = compileError || 'No se pudo generar la versión GLB rápida para este archivo.';
+        setCadTaskError(msg);
+        notifyError(msg);
         return;
       }
 
-      setCadOptimizeStatus(`Subiendo ${compiled.fileName} (${compiled.sizeKb} KB) al CDN…`);
-      const publicUrl = await uploadBlobToSupabaseStorage(
+      setCadTask({
+        kind: 'optimize',
+        status: `Subiendo ${compiled.fileName} (${compiled.sizeKb} KB) al CDN…`,
+      });
+      const upload = await uploadBlobToSupabaseStorageDetailed(
         compiled.blob,
         folder,
         compiled.fileName
       );
-      if (!publicUrl) {
-        notifyError('No se pudo subir el GLB al Storage. Verifica tu conexión o sesión admin.');
+      if (cadOpTokenRef.current !== token) return;
+      if (!upload.url) {
+        const msg = upload.error || 'No se pudo subir el GLB al Storage. Verifica tu conexión o sesión admin.';
+        setCadTaskError(msg);
+        notifyError(msg);
         return;
       }
 
-      onSuccess({
+      const nextCad: CustomCadFile = {
         ...cadFile,
-        fastGlbUrl: publicUrl,
+        fastGlbUrl: upload.url,
         fastGlbSizeKb: compiled.sizeKb,
-      });
+      };
+      aliasMemoryGlb(cadFile, nextCad);
+      onSuccess(nextCad);
       notifySuccess(
         `Versión rápida GLB lista (${compiled.sizeKb} KB). Guarda cambios para activarla en todos los clientes.`
       );
     } catch (err) {
-      notifyError(
-        err instanceof Error ? err.message : 'Error al optimizar el modelo 3D a GLB.'
-      );
+      if (cadOpTokenRef.current !== token) return;
+      const msg = err instanceof Error ? err.message : 'Error al optimizar el modelo 3D a GLB.';
+      setCadTaskError(msg);
+      notifyError(msg);
     } finally {
-      setIsOptimizingCad(false);
-      setCadOptimizeStatus(null);
+      if (cadOpTokenRef.current === token) {
+        cadAbortRef.current = null;
+        setCadTask(null);
+      }
     }
   };
 
   const captureAndUploadCadPreview = async (
     cadFile: CustomCadFile,
-    onStage?: (stage: string) => void
-  ): Promise<string | null> => {
-    const blob = await captureCadFilePreviewBlob(cadFile, onStage);
-    if (!blob) return null;
-    const publicUrl = await uploadBlobToSupabaseStorage(
+    onStage?: (stage: string) => void,
+    signal?: AbortSignal
+  ): Promise<{ url: string | null; error: string | null }> => {
+    const { blob, error: captureError } = await captureCadFilePreviewDetailed(
+      cadFile,
+      onStage,
+      { signal }
+    );
+    if (!blob) {
+      return { url: null, error: captureError || 'No se pudo capturar la imagen del modelo 3D.' };
+    }
+    onStage?.('Subiendo portada 3D (.WebP) a Storage…');
+    const upload = await uploadBlobToSupabaseStorageDetailed(
       blob,
       'previews',
       getPreviewFileName(cadFile.name)
     );
-    if (publicUrl) return publicUrl;
-    return await new Promise<string | null>((resolve) => {
+    if (upload.url) return { url: upload.url, error: null };
+    const fallbackUrl = await new Promise<string | null>((resolve) => {
       const reader = new FileReader();
       reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : null);
       reader.onerror = () => resolve(null);
       reader.readAsDataURL(blob);
     });
+    return { url: fallbackUrl, error: fallbackUrl ? null : upload.error };
   };
 
   const handleCaptureProjectPreview = async () => {
-    if (!editingProject?.customCadFile || isCapturingPreview) return;
-    setIsCapturingPreview(true);
-    setCadOptimizeStatus('Generando portada 3D…');
+    const targetCad = editingProject?.customCadFile;
+    if (!targetCad || isCadBusy) return;
+    const token = ++cadOpTokenRef.current;
+    const controller = new AbortController();
+    cadAbortRef.current = controller;
+
+    setCadTaskError(null);
+    setCadTask({ kind: 'preview', status: 'Generando portada 3D…' });
     try {
-      const previewUrl = await captureAndUploadCadPreview(
-        editingProject.customCadFile,
-        (stage) => setCadOptimizeStatus(stage)
+      const { url: previewUrl, error } = await captureAndUploadCadPreview(
+        targetCad,
+        (stage) => {
+          if (cadOpTokenRef.current === token) {
+            setCadTask({ kind: 'preview', status: stage });
+          }
+        },
+        controller.signal
       );
+      if (cadOpTokenRef.current !== token) return;
       if (!previewUrl) {
-        notifyError('No se pudo capturar la imagen del modelo 3D.');
+        const msg = error || 'No se pudo capturar la imagen del modelo 3D.';
+        setCadTaskError(msg);
+        notifyError(msg);
         return;
       }
       setEditingProject((prev) =>
-        prev?.customCadFile
+        prev?.customCadFile && prev.customCadFile.dataUrl === targetCad.dataUrl
           ? {
               ...prev,
               customCadFile: {
@@ -554,10 +671,15 @@ export const AdminStudioModal: React.FC = () => {
       );
       notifySuccess('Portada 3D capturada. Guarda cambios para publicarla a los clientes.');
     } catch (err) {
-      notifyError(err instanceof Error ? err.message : 'Error al capturar la portada 3D.');
+      if (cadOpTokenRef.current !== token) return;
+      const msg = err instanceof Error ? err.message : 'Error al capturar la portada 3D.';
+      setCadTaskError(msg);
+      notifyError(msg);
     } finally {
-      setIsCapturingPreview(false);
-      setCadOptimizeStatus(null);
+      if (cadOpTokenRef.current === token) {
+        cadAbortRef.current = null;
+        setCadTask(null);
+      }
     }
   };
 
@@ -570,7 +692,7 @@ export const AdminStudioModal: React.FC = () => {
         const proj = targets[i];
         if (!proj.customCadFile) continue;
         setBatchPreviewProgress(`Generando portada ${i + 1}/${targets.length} (${proj.code})…`);
-        const previewUrl = await captureAndUploadCadPreview(proj.customCadFile);
+        const { url: previewUrl } = await captureAndUploadCadPreview(proj.customCadFile);
         if (!previewUrl) continue;
         await updateProject({
           ...proj,
@@ -599,23 +721,41 @@ export const AdminStudioModal: React.FC = () => {
 
   const handleProjectCadUpload = async (file: File | undefined) => {
     if (!file || !editingProject) return;
-    const cadFile = await processCadFileUpload(file);
-    if (!cadFile) return;
-    setEditingProject({
-      ...editingProject,
-      customCadFile: cadFile,
-    });
-    notifySuccess(`Archivo 3D "${file.name}" adjuntado. Capturando portada 3D…`);
-    // Automatically capture studio-lit 3D cover thumbnail for the uploaded CAD model
-    setIsCapturingPreview(true);
-    setCadOptimizeStatus('Capturando portada 3D automática…');
+    // Cancel any previous in-flight 3D task so stale results can never overwrite this new model
+    cancelCadTask(true);
+    const token = ++cadOpTokenRef.current;
+    const controller = new AbortController();
+    cadAbortRef.current = controller;
+
+    setCadTaskError(null);
+    setCadTask({ kind: 'upload', status: `Preparando ${file.name}…` });
     try {
-      const previewUrl = await captureAndUploadCadPreview(cadFile, (stage) =>
-        setCadOptimizeStatus(stage)
+      const cadFile = await processCadFileUpload(file, 'models', (stage) => {
+        if (cadOpTokenRef.current === token) {
+          setCadTask({ kind: 'upload', status: stage });
+        }
+      });
+      if (!cadFile || cadOpTokenRef.current !== token) return;
+
+      setEditingProject((prev) => (prev ? { ...prev, customCadFile: cadFile } : prev));
+      notifySuccess(`Archivo 3D "${file.name}" listo. Capturando portada 3D…`);
+
+      // Automatically capture studio-lit 3D cover (and cache compiled GLB in the same pass)
+      setCadTask({ kind: 'preview', status: 'Capturando portada 3D automática…' });
+      const { url: previewUrl, error } = await captureAndUploadCadPreview(
+        cadFile,
+        (stage) => {
+          if (cadOpTokenRef.current === token) {
+            setCadTask({ kind: 'preview', status: stage });
+          }
+        },
+        controller.signal
       );
+      if (cadOpTokenRef.current !== token) return;
+
       if (previewUrl) {
         setEditingProject((prev) =>
-          prev?.customCadFile
+          prev?.customCadFile && prev.customCadFile.dataUrl === cadFile.dataUrl
             ? {
                 ...prev,
                 customCadFile: {
@@ -626,23 +766,42 @@ export const AdminStudioModal: React.FC = () => {
             : prev
         );
         notifySuccess('Portada 3D generada automáticamente.');
+      } else if (error) {
+        setCadTaskError(error);
+        toast.warning(error);
       }
     } finally {
-      setIsCapturingPreview(false);
-      setCadOptimizeStatus(null);
+      if (cadOpTokenRef.current === token) {
+        cadAbortRef.current = null;
+        setCadTask(null);
+      }
     }
   };
 
   const handleHeroCadUpload = async (file: File | undefined) => {
     if (!file) return;
-    const cadFile = await processCadFileUpload(file);
-    if (!cadFile) return;
-    setDraftBrand({
-      ...draftBrand,
-      heroCadFile: cadFile,
-    });
-    setIsBrandDirty(true);
-    notifySuccess(`Modelo 3D principal "${file.name}" cargado. Guarda los cambios para publicarlo en el Hero.`);
+    cancelCadTask(true);
+    const token = ++cadOpTokenRef.current;
+    setCadTaskError(null);
+    setCadTask({ kind: 'upload', status: `Preparando ${file.name}…` });
+    try {
+      const cadFile = await processCadFileUpload(file, 'hero-models', (stage) => {
+        if (cadOpTokenRef.current === token) {
+          setCadTask({ kind: 'upload', status: stage });
+        }
+      });
+      if (!cadFile || cadOpTokenRef.current !== token) return;
+      setDraftBrand((prev) => ({
+        ...prev,
+        heroCadFile: cadFile,
+      }));
+      setIsBrandDirty(true);
+      notifySuccess(`Modelo 3D principal "${file.name}" cargado. Guarda los cambios para publicarlo en el Hero.`);
+    } finally {
+      if (cadOpTokenRef.current === token) {
+        setCadTask(null);
+      }
+    }
   };
 
   const handleHeroVideoUpload = async (file: File | undefined) => {
@@ -770,6 +929,8 @@ export const AdminStudioModal: React.FC = () => {
   ];
 
   const handleTabChange = (tab: AdminTab) => {
+    cancelCadTask(true);
+    setCadTaskError(null);
     setActiveTab(tab);
     setEditingProject(null);
     setEditingCert(null);
@@ -1614,11 +1775,17 @@ export const AdminStudioModal: React.FC = () => {
                               Subir Archivo CAD Propio (.STEP, .STL, .OBJ, .GLB · máx. 50 MB)
                             </label>
                             <div className="flex flex-wrap items-center gap-2">
-                              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#5bb5b9]/40 bg-[#5bb5b9]/10 px-3.5 py-2 text-xs font-medium text-[#5bb5b9] transition hover:bg-[#5bb5b9]/20">
-                                <Upload className="h-3.5 w-3.5" />
-                                {editingProject.customCadFile
-                                  ? `Cambiar (${editingProject.customCadFile.name})`
-                                  : 'Adjuntar Archivo 3D'}
+                              <label
+                                className={`inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-xl border border-[#5bb5b9]/40 bg-[#5bb5b9]/10 px-3.5 py-2 text-xs font-medium text-[#5bb5b9] transition hover:bg-[#5bb5b9]/20 ${
+                                  cadTask?.kind === 'upload' ? 'pointer-events-none opacity-60' : ''
+                                }`}
+                              >
+                                <Upload className="h-3.5 w-3.5 shrink-0" />
+                                <span className="max-w-[190px] truncate">
+                                  {editingProject.customCadFile
+                                    ? `Cambiar (${editingProject.customCadFile.name})`
+                                    : 'Adjuntar Archivo 3D'}
+                                </span>
                                 <input
                                   type="file"
                                   accept=".stp,.step,.igs,.iges,.stl,.obj,.3ds,.gltf,.glb"
@@ -1632,8 +1799,8 @@ export const AdminStudioModal: React.FC = () => {
                               {editingProject.customCadFile && (
                                 <>
                                   {editingProject.customCadFile.fastGlbUrl ? (
-                                    <span className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1.5 font-mono-tech text-[10px] font-medium text-emerald-300">
-                                      <Zap className="h-3 w-3" />
+                                    <span className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3 py-1.5 font-mono-tech text-[11px] font-medium text-emerald-300">
+                                      <Zap className="h-3.5 w-3.5" />
                                       GLB rápido
                                       {editingProject.customCadFile.fastGlbSizeKb
                                         ? ` · ${editingProject.customCadFile.fastGlbSizeKb} KB`
@@ -1643,21 +1810,28 @@ export const AdminStudioModal: React.FC = () => {
                                     canGenerateFastGlb(editingProject.customCadFile) && (
                                       <button
                                         type="button"
-                                        disabled={isOptimizingCad}
+                                        disabled={isCadBusy}
                                         onClick={() =>
                                           void handleOptimizeCadToGlb(
                                             editingProject.customCadFile!,
                                             'models',
                                             (nextCad) =>
                                               setEditingProject((prev) =>
-                                                prev ? { ...prev, customCadFile: nextCad } : prev
+                                                prev?.customCadFile &&
+                                                prev.customCadFile.dataUrl === nextCad.dataUrl
+                                                  ? { ...prev, customCadFile: nextCad }
+                                                  : prev
                                               )
                                           )
                                         }
-                                        className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-[#2dd4bf]/45 bg-[#2dd4bf]/10 px-3 py-1.5 text-[11px] font-semibold text-[#2dd4bf] transition hover:bg-[#2dd4bf]/20 disabled:cursor-wait disabled:opacity-60"
+                                        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#2dd4bf]/45 bg-[#2dd4bf]/10 px-3.5 py-2 text-xs font-semibold text-[#2dd4bf] transition hover:bg-[#2dd4bf]/20 disabled:cursor-not-allowed disabled:opacity-55"
                                         title="Convierte este modelo a GLB compacto para que todos los clientes lo vean en ~1 segundo"
                                       >
-                                        <Zap className={`h-3.5 w-3.5 ${isOptimizingCad ? 'animate-pulse' : ''}`} />
+                                        {isOptimizingCad ? (
+                                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                        ) : (
+                                          <Zap className="h-3.5 w-3.5" />
+                                        )}
                                         {isOptimizingCad
                                           ? 'Optimizando…'
                                           : 'Generar GLB rápido'}
@@ -1666,14 +1840,16 @@ export const AdminStudioModal: React.FC = () => {
                                   )}
                                   <button
                                     type="button"
-                                    disabled={isCapturingPreview}
+                                    disabled={isCadBusy}
                                     onClick={() => void handleCaptureProjectPreview()}
-                                    className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-[#5bb5b9]/45 bg-[#5bb5b9]/10 px-3 py-1.5 text-[11px] font-semibold text-[#5bb5b9] transition hover:bg-[#5bb5b9]/20 disabled:cursor-wait disabled:opacity-60"
+                                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-white/20 bg-black/60 px-3.5 py-2 text-xs font-medium text-slate-100 backdrop-blur-md transition hover:border-[#5bb5b9] hover:text-[#5bb5b9] disabled:cursor-not-allowed disabled:opacity-55"
                                     title="Toma un pantallazo 3D de estudio como imagen predeterminada de la tarjeta"
                                   >
-                                    <Camera
-                                      className={`h-3.5 w-3.5 ${isCapturingPreview ? 'animate-pulse' : ''}`}
-                                    />
+                                    {isCapturingPreview ? (
+                                      <Loader2 className="h-3.5 w-3.5 animate-spin text-[#5bb5b9]" />
+                                    ) : (
+                                      <Camera className="h-3.5 w-3.5 text-[#5bb5b9]" />
+                                    )}
                                     {isCapturingPreview
                                       ? 'Capturando…'
                                       : editingProject.customCadFile.previewImageUrl
@@ -1682,24 +1858,53 @@ export const AdminStudioModal: React.FC = () => {
                                   </button>
                                   <button
                                     type="button"
-                                    onClick={() =>
+                                    onClick={() => {
+                                      cancelCadTask(true);
+                                      setCadTaskError(null);
                                       setEditingProject({
                                         ...editingProject,
                                         customCadFile: undefined,
-                                      })
-                                    }
-                                    className="text-xs text-rose-400 hover:underline"
+                                      });
+                                    }}
+                                    className="inline-flex min-h-[40px] items-center rounded-xl border border-rose-500/25 bg-rose-500/10 px-3 py-2 text-xs font-medium text-rose-300 transition hover:bg-rose-500/20"
                                   >
                                     Quitar
                                   </button>
                                 </>
                               )}
                             </div>
-                            {(isOptimizingCad || isCapturingPreview) && cadOptimizeStatus && (
-                              <p className="mt-1.5 font-mono-tech text-[10px] text-[#2dd4bf]">
-                                {cadOptimizeStatus}
-                              </p>
+                            {cadTask && (
+                              <div className="mt-2.5 flex items-center justify-between gap-3 rounded-xl border border-[#5bb5b9]/30 bg-[#11161f] px-3 py-2">
+                                <div className="flex min-w-0 items-center gap-2">
+                                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#2dd4bf]" />
+                                  <p className="truncate font-mono-tech text-[11px] text-[#2dd4bf]">
+                                    {cadTask.status}
+                                  </p>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => cancelCadTask()}
+                                  className="shrink-0 rounded-lg border border-white/15 bg-black/50 px-2.5 py-1 text-[10px] font-medium text-slate-300 transition hover:border-rose-400/50 hover:text-rose-300"
+                                >
+                                  Cancelar
+                                </button>
+                              </div>
                             )}
+                            {!cadTask && cadTaskError && (
+                              <div className="mt-2.5 flex items-start gap-2 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-200">
+                                <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />
+                                <p className="leading-relaxed">{cadTaskError}</p>
+                              </div>
+                            )}
+                            {editingProject.customCadFile &&
+                              editingProject.customCadFile.dataUrl.startsWith('https://') && (
+                                <p className="mt-2 font-mono-tech text-[10px] text-emerald-300/90">
+                                  Archivo sincronizado en Storage CDN
+                                  {editingProject.customCadFile.sizeKb
+                                    ? ` · ${editingProject.customCadFile.sizeKb} KB`
+                                    : ''}
+                                </p>
+                              )}
                             {editingProject.customCadFile?.previewImageUrl && (
                               <div className="mt-3 flex items-center gap-3 rounded-xl border border-white/10 bg-[#050608] p-2.5">
                                 <img
@@ -2329,7 +2534,7 @@ export const AdminStudioModal: React.FC = () => {
                                     canGenerateFastGlb(draftBrand.heroCadFile) && (
                                       <button
                                         type="button"
-                                        disabled={isOptimizingCad}
+                                        disabled={isCadBusy}
                                         onClick={() =>
                                           void handleOptimizeCadToGlb(
                                             draftBrand.heroCadFile!,
@@ -2337,15 +2542,19 @@ export const AdminStudioModal: React.FC = () => {
                                             (nextCad) => {
                                               setDraftBrand((prev) => ({
                                                 ...prev,
-                                                heroCadFile: nextCad,
+                                                heroCadFile: prev.heroCadFile?.dataUrl === nextCad.dataUrl ? nextCad : prev.heroCadFile,
                                               }));
                                               setIsBrandDirty(true);
                                             }
                                           )
                                         }
-                                        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#2dd4bf]/45 bg-[#2dd4bf]/10 px-3 py-2 text-xs font-semibold text-[#2dd4bf] transition hover:bg-[#2dd4bf]/20 disabled:cursor-wait disabled:opacity-60"
+                                        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#2dd4bf]/45 bg-[#2dd4bf]/10 px-3.5 py-2 text-xs font-semibold text-[#2dd4bf] transition hover:bg-[#2dd4bf]/20 disabled:cursor-not-allowed disabled:opacity-55"
                                       >
-                                        <Zap className={`h-3.5 w-3.5 ${isOptimizingCad ? 'animate-pulse' : ''}`} />
+                                        {isOptimizingCad ? (
+                                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                        ) : (
+                                          <Zap className="h-3.5 w-3.5" />
+                                        )}
                                         {isOptimizingCad ? 'Optimizando…' : 'Generar GLB rápido'}
                                       </button>
                                     )
@@ -2353,6 +2562,8 @@ export const AdminStudioModal: React.FC = () => {
                                   <button
                                     type="button"
                                     onClick={() => {
+                                      cancelCadTask(true);
+                                      setCadTaskError(null);
                                       setDraftBrand({ ...draftBrand, heroCadFile: undefined });
                                       setIsBrandDirty(true);
                                       notifySuccess('Modelo 3D principal retirado. Guarda para aplicar.');
@@ -2366,6 +2577,29 @@ export const AdminStudioModal: React.FC = () => {
                               )}
                             </div>
                           </div>
+                          {cadTask && activeTab === 'featured' && (
+                            <div className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-[#5bb5b9]/30 bg-[#11161f] px-3 py-2">
+                              <div className="flex min-w-0 items-center gap-2">
+                                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#2dd4bf]" />
+                                <p className="truncate font-mono-tech text-[11px] text-[#2dd4bf]">
+                                  {cadTask.status}
+                                </p>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => cancelCadTask()}
+                                className="shrink-0 rounded-lg border border-white/15 bg-black/50 px-2.5 py-1 text-[10px] font-medium text-slate-300 transition hover:border-rose-400/50 hover:text-rose-300"
+                              >
+                                Cancelar
+                              </button>
+                            </div>
+                          )}
+                          {!cadTask && cadTaskError && activeTab === 'featured' && (
+                            <div className="mt-3 flex items-start gap-2 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-200">
+                              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />
+                              <p className="leading-relaxed">{cadTaskError}</p>
+                            </div>
+                          )}
                         </div>
                       </section>
 

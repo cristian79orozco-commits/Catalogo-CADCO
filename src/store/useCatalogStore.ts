@@ -519,51 +519,75 @@ export const useCatalogStore = create<CatalogState>((set, get) => ({
   },
 
   addProject: async (project) => {
-    const projects = [project, ...get().projects];
+    const prevProjects = get().projects;
+    const optimisticProjects = [project, ...prevProjects];
     const s = get();
-    saveSnapshot({
-      projects,
-      certificates: s.certificates,
-      trainingTracks: s.trainingTracks,
-      brandConfig: s.brandConfig,
-    });
-    set({ projects, syncError: null });
+    set({ projects: optimisticProjects, syncError: null });
     if (isSupabaseConfigured) {
       try {
-        await upsertProjectInSupabase(project, 0);
+        const normalized = await upsertProjectInSupabase(project, 0);
+        const syncedProjects = get().projects.map((p) =>
+          p.id === project.id ? normalized : p
+        );
+        saveSnapshot({
+          projects: syncedProjects,
+          certificates: get().certificates,
+          trainingTracks: get().trainingTracks,
+          brandConfig: get().brandConfig,
+        });
+        set({ projects: syncedProjects, syncError: null });
+        return;
       } catch (err) {
         const msg =
           err instanceof Error ? err.message : 'Error al guardar proyecto en Supabase.';
-        set({ syncError: msg });
+        set({ projects: prevProjects, syncError: msg });
         throw new Error(msg);
       }
     }
-  },
-
-  updateProject: async (project) => {
-    const projects = get().projects.map((p) => (p.id === project.id ? project : p));
-    const sortOrder = Math.max(
-      0,
-      projects.findIndex((p) => p.id === project.id)
-    );
-    const s = get();
     saveSnapshot({
-      projects,
+      projects: optimisticProjects,
       certificates: s.certificates,
       trainingTracks: s.trainingTracks,
       brandConfig: s.brandConfig,
     });
-    set({ projects, syncError: null });
+  },
+
+  updateProject: async (project) => {
+    const prevProjects = get().projects;
+    const optimisticProjects = prevProjects.map((p) => (p.id === project.id ? project : p));
+    const sortOrder = Math.max(
+      0,
+      optimisticProjects.findIndex((p) => p.id === project.id)
+    );
+    const s = get();
+    set({ projects: optimisticProjects, syncError: null });
     if (isSupabaseConfigured) {
       try {
-        await upsertProjectInSupabase(project, sortOrder);
+        const normalized = await upsertProjectInSupabase(project, sortOrder);
+        const syncedProjects = get().projects.map((p) =>
+          p.id === project.id ? normalized : p
+        );
+        saveSnapshot({
+          projects: syncedProjects,
+          certificates: get().certificates,
+          trainingTracks: get().trainingTracks,
+          brandConfig: get().brandConfig,
+        });
+        set({ projects: syncedProjects, syncError: null });
+        return;
       } catch (err) {
         const msg =
           err instanceof Error ? err.message : 'Error al actualizar proyecto en Supabase.';
-        set({ syncError: msg });
+        set({ projects: prevProjects, syncError: msg });
         throw new Error(msg);
       }
     }
+    saveSnapshot({
+      projects: optimisticProjects,
+      certificates: s.certificates,
+      trainingTracks: s.trainingTracks,
+      brandConfig: s.brandConfig,
+    });
   },
 
   deleteProject: async (projectId) => {
@@ -659,25 +683,34 @@ export const useCatalogStore = create<CatalogState>((set, get) => ({
   },
 
   updateBrandConfig: async (patch) => {
-    const brandConfig = { ...get().brandConfig, ...patch };
+    const prevBrand = get().brandConfig;
+    const optimisticBrand = { ...prevBrand, ...patch };
     const s = get();
+    set({ brandConfig: optimisticBrand, syncError: null });
+    if (isSupabaseConfigured) {
+      try {
+        const normalized = await upsertBrandConfigInSupabase(optimisticBrand);
+        saveSnapshot({
+          projects: get().projects,
+          certificates: get().certificates,
+          trainingTracks: get().trainingTracks,
+          brandConfig: normalized,
+        });
+        set({ brandConfig: normalized, syncError: null });
+        return;
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : 'Error al guardar configuración en Supabase.';
+        set({ brandConfig: prevBrand, syncError: msg });
+        throw new Error(msg);
+      }
+    }
     saveSnapshot({
       projects: s.projects,
       certificates: s.certificates,
       trainingTracks: s.trainingTracks,
-      brandConfig,
+      brandConfig: optimisticBrand,
     });
-    set({ brandConfig, syncError: null });
-    if (isSupabaseConfigured) {
-      try {
-        await upsertBrandConfigInSupabase(brandConfig);
-      } catch (err) {
-        const msg =
-          err instanceof Error ? err.message : 'Error al guardar configuración en Supabase.';
-        set({ syncError: msg });
-        throw new Error(msg);
-      }
-    }
   },
 
   updateTrainingTrack: async (track) => {
@@ -705,29 +738,39 @@ export const useCatalogStore = create<CatalogState>((set, get) => ({
   },
 
   saveBrandAndTraining: async (brandConfig, trainingTracks) => {
+    const prevBrand = get().brandConfig;
+    const prevTracks = get().trainingTracks;
     const s = get();
+    set({ brandConfig, trainingTracks, syncError: null });
+    if (isSupabaseConfigured) {
+      try {
+        const [normalizedBrand] = await Promise.all([
+          upsertBrandConfigInSupabase(brandConfig),
+          syncTrainingTracksInSupabase(trainingTracks),
+        ]);
+        saveSnapshot({
+          projects: get().projects,
+          certificates: get().certificates,
+          trainingTracks,
+          brandConfig: normalizedBrand,
+        });
+        set({ brandConfig: normalizedBrand, trainingTracks, syncError: null });
+        return;
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : 'Error al guardar marca y capacitación en Supabase.';
+        set({ brandConfig: prevBrand, trainingTracks: prevTracks, syncError: msg });
+        throw new Error(msg);
+      }
+    }
     saveSnapshot({
       projects: s.projects,
       certificates: s.certificates,
       trainingTracks,
       brandConfig,
     });
-    set({ brandConfig, trainingTracks, syncError: null });
-    if (isSupabaseConfigured) {
-      try {
-        await Promise.all([
-          upsertBrandConfigInSupabase(brandConfig),
-          syncTrainingTracksInSupabase(trainingTracks),
-        ]);
-      } catch (err) {
-        const msg =
-          err instanceof Error
-            ? err.message
-            : 'Error al guardar marca y capacitación en Supabase.';
-        set({ syncError: msg });
-        throw new Error(msg);
-      }
-    }
   },
 
   importSnapshot: (snapshot) => {

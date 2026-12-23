@@ -1,6 +1,6 @@
 import { supabase } from '../lib/supabase';
 import { DEFAULT_CATALOG_CATEGORIES, DEFAULT_SECTION_COPY, resolveCatalogCategories } from '../data/catalogData';
-import { uploadMediaToSupabaseStorage } from './storageService';
+import { uploadMediaToSupabaseStorageDetailed } from './storageService';
 import type {
   BrandConfig,
   CatalogCategoryItem,
@@ -279,24 +279,25 @@ async function resolveProjectStorageMedia(project: CatalogProject): Promise<Cata
   let nextCad = project.customCadFile;
 
   if (nextCad.dataUrl.startsWith('data:')) {
-    const publicUrl = await uploadMediaToSupabaseStorage(
+    const upload = await uploadMediaToSupabaseStorageDetailed(
       nextCad.dataUrl,
       'models',
       nextCad.name
     );
-    if (publicUrl) {
-      nextCad = { ...nextCad, dataUrl: publicUrl };
+    if (!upload.url) {
+      throw new Error(upload.error || 'No se pudo subir el modelo 3D a Supabase Storage.');
     }
+    nextCad = { ...nextCad, dataUrl: upload.url };
   }
 
   if (nextCad.previewImageUrl?.startsWith('data:')) {
-    const previewUrl = await uploadMediaToSupabaseStorage(
+    const previewUpload = await uploadMediaToSupabaseStorageDetailed(
       nextCad.previewImageUrl,
       'previews',
       `${project.id || 'modelo'}-preview.webp`
     );
-    if (previewUrl) {
-      nextCad = { ...nextCad, previewImageUrl: previewUrl };
+    if (previewUpload.url) {
+      nextCad = { ...nextCad, previewImageUrl: previewUpload.url };
     }
   }
 
@@ -308,29 +309,30 @@ async function resolveBrandStorageMedia(config: BrandConfig): Promise<BrandConfi
   let nextConfig = config;
 
   if (config.heroCadFile?.dataUrl.startsWith('data:')) {
-    const url = await uploadMediaToSupabaseStorage(
+    const upload = await uploadMediaToSupabaseStorageDetailed(
       config.heroCadFile.dataUrl,
       'hero-models',
       config.heroCadFile.name
     );
-    if (url) {
-      nextConfig = {
-        ...nextConfig,
-        heroCadFile: { ...config.heroCadFile, dataUrl: url },
-      };
+    if (!upload.url) {
+      throw new Error(upload.error || 'No se pudo subir el modelo 3D del Hero a Supabase Storage.');
     }
+    nextConfig = {
+      ...nextConfig,
+      heroCadFile: { ...config.heroCadFile, dataUrl: upload.url },
+    };
   }
 
   if (config.heroVideoFile?.dataUrl.startsWith('data:')) {
-    const url = await uploadMediaToSupabaseStorage(
+    const upload = await uploadMediaToSupabaseStorageDetailed(
       config.heroVideoFile.dataUrl,
       'hero-videos',
       config.heroVideoFile.name
     );
-    if (url) {
+    if (upload.url) {
       nextConfig = {
         ...nextConfig,
-        heroVideoFile: { ...config.heroVideoFile, dataUrl: url },
+        heroVideoFile: { ...config.heroVideoFile, dataUrl: upload.url },
       };
     }
   }
@@ -338,13 +340,17 @@ async function resolveBrandStorageMedia(config: BrandConfig): Promise<BrandConfi
   return nextConfig;
 }
 
-export async function upsertProjectInSupabase(project: CatalogProject, sortOrder = 0) {
-  if (!supabase) return;
+export async function upsertProjectInSupabase(
+  project: CatalogProject,
+  sortOrder = 0
+): Promise<CatalogProject> {
+  if (!supabase) return project;
   const normalized = await resolveProjectStorageMedia(project);
   const { error } = await supabase
     .from('catalog_projects')
     .upsert({ ...mapProjectToRow(normalized, sortOrder), updated_at: new Date().toISOString() });
   if (error) throw error;
+  return normalized;
 }
 
 export async function deleteProjectInSupabase(projectId: string) {
@@ -451,10 +457,11 @@ async function upsertBrandRowSafe(row: BrandConfigRow & { updated_at: string }) 
   throw error;
 }
 
-export async function upsertBrandConfigInSupabase(config: BrandConfig) {
-  if (!supabase) return;
+export async function upsertBrandConfigInSupabase(config: BrandConfig): Promise<BrandConfig> {
+  if (!supabase) return config;
   const normalized = await resolveBrandStorageMedia(config);
   await upsertBrandRowSafe({ ...mapBrandToRow(normalized), updated_at: new Date().toISOString() });
+  return normalized;
 }
 
 export async function seedSnapshotToSupabase(snapshot: {
