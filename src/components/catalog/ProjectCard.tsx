@@ -2,6 +2,7 @@ import React from 'react';
 import { Box, Check, Image as ImageIcon, Share2 } from 'lucide-react';
 import type { CatalogProject } from '../../types';
 import { TechnicalVisual } from '../gallery/TechnicalVisual';
+import { prefetchCadModel } from '../../utils/cadCacheService';
 
 interface ProjectCardProps {
   project: CatalogProject;
@@ -26,12 +27,18 @@ export const ProjectCard: React.FC<ProjectCardProps> = React.memo(
       }
     };
 
+    const handlePrefetch = () => {
+      prefetchCadModel(project.customCadFile);
+    };
+
     return (
       <article
         role="button"
         tabIndex={0}
         onClick={handleOpenFullProject}
         onKeyDown={handleCardKeyDown}
+        onMouseEnter={handlePrefetch}
+        onFocus={handlePrefetch}
         aria-label={`Abrir visualización completa de ${project.title}`}
         className="cadco-card group flex cursor-pointer flex-col overflow-hidden text-left hover:-translate-y-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5bb5b9]"
       >

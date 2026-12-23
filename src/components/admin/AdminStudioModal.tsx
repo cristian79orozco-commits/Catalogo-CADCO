@@ -37,11 +37,17 @@ import {
   Trash2,
   Upload,
   X,
+  Zap,
 } from 'lucide-react';
 import { isSupabaseConfigured } from '../../lib/supabase';
 import { useCatalogStore } from '../../store/useCatalogStore';
 import { convertImageToWebp } from '../../utils/imageConverter';
 import { optimizeCadFile } from '../../utils/cadOptimizer';
+import { uploadBlobToSupabaseStorage } from '../../services/storageService';
+import {
+  compileCadFileToGlbBlob,
+  getFileExtensionLower,
+} from '../../utils/cadCacheService';
 import { optimizeVideoForHero } from '../../utils/videoOptimizer';
 import {
   buildWhatsAppUrl,
@@ -162,6 +168,8 @@ export const AdminStudioModal: React.FC = () => {
   const [draftTracks, setDraftTracks] = useState<CertificationTrack[]>(trainingTracks);
   const [isBrandDirty, setIsBrandDirty] = useState(false);
   const [videoProgress, setVideoProgress] = useState<number | null>(null);
+  const [isOptimizingCad, setIsOptimizingCad] = useState(false);
+  const [cadOptimizeStatus, setCadOptimizeStatus] = useState<string | null>(null);
   const [newSkillInput, setNewSkillInput] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -256,7 +264,11 @@ export const AdminStudioModal: React.FC = () => {
           `Modelo 3D listo (${optimized.name}): ${optimized.optimizedSizeKb}KB`
         );
       }
-      return { name: optimized.name, dataUrl: optimized.dataUrl };
+      return {
+        name: optimized.name,
+        dataUrl: optimized.dataUrl,
+        sizeKb: optimized.optimizedSizeKb,
+      };
     } catch (err) {
       notifyError(
         err instanceof Error
@@ -264,6 +276,58 @@ export const AdminStudioModal: React.FC = () => {
           : 'El archivo 3D supera el límite de 50 MB o no se pudo procesar.'
       );
       return null;
+    }
+  };
+
+  const canGenerateFastGlb = (cadFile?: CustomCadFile): boolean => {
+    if (!cadFile) return false;
+    const ext = getFileExtensionLower(cadFile.name);
+    return ext !== 'glb' && ext !== 'gltf';
+  };
+
+  const handleOptimizeCadToGlb = async (
+    cadFile: CustomCadFile,
+    folder: 'models' | 'hero-models',
+    onSuccess: (nextCad: CustomCadFile) => void
+  ) => {
+    if (isOptimizingCad) return;
+    setIsOptimizingCad(true);
+    setCadOptimizeStatus('Iniciando compilación GLB…');
+    try {
+      const compiled = await compileCadFileToGlbBlob(cadFile, (stage) => {
+        setCadOptimizeStatus(stage);
+      });
+      if (!compiled) {
+        notifyError('No se pudo generar la versión GLB rápida para este archivo.');
+        return;
+      }
+
+      setCadOptimizeStatus(`Subiendo ${compiled.fileName} (${compiled.sizeKb} KB) al CDN…`);
+      const publicUrl = await uploadBlobToSupabaseStorage(
+        compiled.blob,
+        folder,
+        compiled.fileName
+      );
+      if (!publicUrl) {
+        notifyError('No se pudo subir el GLB al Storage. Verifica tu conexión o sesión admin.');
+        return;
+      }
+
+      onSuccess({
+        ...cadFile,
+        fastGlbUrl: publicUrl,
+        fastGlbSizeKb: compiled.sizeKb,
+      });
+      notifySuccess(
+        `Versión rápida GLB lista (${compiled.sizeKb} KB). Guarda cambios para activarla en todos los clientes.`
+      );
+    } catch (err) {
+      notifyError(
+        err instanceof Error ? err.message : 'Error al optimizar el modelo 3D a GLB.'
+      );
+    } finally {
+      setIsOptimizingCad(false);
+      setCadOptimizeStatus(null);
     }
   };
 
@@ -758,7 +822,12 @@ export const AdminStudioModal: React.FC = () => {
                                     </span>
                                   )}
                                   <span className="rounded bg-white/5 px-2 py-0.5 font-mono-tech text-[10px] text-slate-400">
-                                    {p.photos.length} img · {p.customCadFile ? '3D' : 'Base'}
+                                    {p.photos.length} img ·{' '}
+                                    {p.customCadFile
+                                      ? p.customCadFile.fastGlbUrl
+                                        ? '3D · GLB'
+                                        : '3D'
+                                      : 'Base'}
                                   </span>
                                 </div>
                               </div>
@@ -1140,20 +1209,60 @@ export const AdminStudioModal: React.FC = () => {
                                 />
                               </label>
                               {editingProject.customCadFile && (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setEditingProject({
-                                      ...editingProject,
-                                      customCadFile: undefined,
-                                    })
-                                  }
-                                  className="text-xs text-rose-400 hover:underline"
-                                >
-                                  Quitar
-                                </button>
+                                <>
+                                  {editingProject.customCadFile.fastGlbUrl ? (
+                                    <span className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1.5 font-mono-tech text-[10px] font-medium text-emerald-300">
+                                      <Zap className="h-3 w-3" />
+                                      GLB rápido
+                                      {editingProject.customCadFile.fastGlbSizeKb
+                                        ? ` · ${editingProject.customCadFile.fastGlbSizeKb} KB`
+                                        : ''}
+                                    </span>
+                                  ) : (
+                                    canGenerateFastGlb(editingProject.customCadFile) && (
+                                      <button
+                                        type="button"
+                                        disabled={isOptimizingCad}
+                                        onClick={() =>
+                                          void handleOptimizeCadToGlb(
+                                            editingProject.customCadFile!,
+                                            'models',
+                                            (nextCad) =>
+                                              setEditingProject((prev) =>
+                                                prev ? { ...prev, customCadFile: nextCad } : prev
+                                              )
+                                          )
+                                        }
+                                        className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-[#2dd4bf]/45 bg-[#2dd4bf]/10 px-3 py-1.5 text-[11px] font-semibold text-[#2dd4bf] transition hover:bg-[#2dd4bf]/20 disabled:cursor-wait disabled:opacity-60"
+                                        title="Convierte este modelo a GLB compacto para que todos los clientes lo vean en ~1 segundo"
+                                      >
+                                        <Zap className={`h-3.5 w-3.5 ${isOptimizingCad ? 'animate-pulse' : ''}`} />
+                                        {isOptimizingCad
+                                          ? 'Optimizando…'
+                                          : 'Generar GLB rápido'}
+                                      </button>
+                                    )
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setEditingProject({
+                                        ...editingProject,
+                                        customCadFile: undefined,
+                                      })
+                                    }
+                                    className="text-xs text-rose-400 hover:underline"
+                                  >
+                                    Quitar
+                                  </button>
+                                </>
                               )}
                             </div>
+                            {isOptimizingCad && cadOptimizeStatus && (
+                              <p className="mt-1.5 font-mono-tech text-[10px] text-[#2dd4bf]">
+                                {cadOptimizeStatus}
+                              </p>
+                            )}
                           </div>
                         </div>
                       </section>
@@ -1756,18 +1865,50 @@ export const AdminStudioModal: React.FC = () => {
                                 />
                               </label>
                               {draftBrand.heroCadFile && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setDraftBrand({ ...draftBrand, heroCadFile: undefined });
-                                    setIsBrandDirty(true);
-                                    notifySuccess('Modelo 3D principal retirado. Guarda para aplicar.');
-                                  }}
-                                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs font-medium text-rose-300 transition hover:bg-rose-500/20"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                  Quitar
-                                </button>
+                                <>
+                                  {draftBrand.heroCadFile.fastGlbUrl ? (
+                                    <span className="inline-flex min-h-[40px] items-center gap-1 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3 font-mono-tech text-[11px] text-emerald-300">
+                                      <Zap className="h-3.5 w-3.5" />
+                                      GLB rápido
+                                    </span>
+                                  ) : (
+                                    canGenerateFastGlb(draftBrand.heroCadFile) && (
+                                      <button
+                                        type="button"
+                                        disabled={isOptimizingCad}
+                                        onClick={() =>
+                                          void handleOptimizeCadToGlb(
+                                            draftBrand.heroCadFile!,
+                                            'hero-models',
+                                            (nextCad) => {
+                                              setDraftBrand((prev) => ({
+                                                ...prev,
+                                                heroCadFile: nextCad,
+                                              }));
+                                              setIsBrandDirty(true);
+                                            }
+                                          )
+                                        }
+                                        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#2dd4bf]/45 bg-[#2dd4bf]/10 px-3 py-2 text-xs font-semibold text-[#2dd4bf] transition hover:bg-[#2dd4bf]/20 disabled:cursor-wait disabled:opacity-60"
+                                      >
+                                        <Zap className={`h-3.5 w-3.5 ${isOptimizingCad ? 'animate-pulse' : ''}`} />
+                                        {isOptimizingCad ? 'Optimizando…' : 'Generar GLB rápido'}
+                                      </button>
+                                    )
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setDraftBrand({ ...draftBrand, heroCadFile: undefined });
+                                      setIsBrandDirty(true);
+                                      notifySuccess('Modelo 3D principal retirado. Guarda para aplicar.');
+                                    }}
+                                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs font-medium text-rose-300 transition hover:bg-rose-500/20"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                    Quitar
+                                  </button>
+                                </>
                               )}
                             </div>
                           </div>

@@ -55,8 +55,10 @@ export const ProjectInspectorModal: React.FC<ProjectInspectorModalProps> = ({ pr
   const [viewMode, setViewMode] = useState<'3d' | 'photos'>(
     activePhotoIndex > 0 ? 'photos' : '3d'
   );
+  const [hasMounted3D, setHasMounted3D] = useState(activePhotoIndex === 0);
   const [isFullscreenPhoto, setIsFullscreenPhoto] = useState(false);
 
+  const coverPosterUrl = project.photos[0]?.imageDataUrl;
   const currentPhoto = project.photos[activePhotoIndex] ?? project.photos[0];
   const isCopied = copiedProjectId === project.id;
 
@@ -149,7 +151,10 @@ export const ProjectInspectorModal: React.FC<ProjectInspectorModalProps> = ({ pr
               <div className="inline-flex rounded-lg border border-white/10 bg-[#0b0e13] p-0.5">
                 <button
                   type="button"
-                  onClick={() => setViewMode('3d')}
+                  onClick={() => {
+                    setHasMounted3D(true);
+                    setViewMode('3d');
+                  }}
                   className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition ${
                     viewMode === '3d'
                       ? 'bg-[#5bb5b9] text-slate-950'
@@ -182,60 +187,76 @@ export const ProjectInspectorModal: React.FC<ProjectInspectorModalProps> = ({ pr
 
             {/* Viewport */}
             <div className="relative h-[340px] sm:h-[430px] lg:flex-1">
-              {viewMode === '3d' ? (
-                project.customCadFile ? (
-                  <CustomCadFileViewer cadFile={project.customCadFile} />
-                ) : (
-                  <>
-                    <R3FCadViewer
-                      modelType={project.modelType}
-                      exploded={isExploded}
-                      wireframe={isWireframe}
-                      autoRotate={autoRotate}
+              {/* Keep 3D viewer mounted once opened for instant 0ms tab switching */}
+              {hasMounted3D && (
+                <div
+                  className={
+                    viewMode === '3d'
+                      ? 'relative h-full w-full'
+                      : 'pointer-events-none invisible absolute inset-0 h-full w-full'
+                  }
+                  aria-hidden={viewMode !== '3d'}
+                >
+                  {project.customCadFile ? (
+                    <CustomCadFileViewer
+                      cadFile={project.customCadFile}
+                      posterUrl={coverPosterUrl}
                     />
+                  ) : (
+                    <>
+                      <R3FCadViewer
+                        modelType={project.modelType}
+                        exploded={isExploded}
+                        wireframe={isWireframe}
+                        autoRotate={autoRotate}
+                      />
 
-                    {/* 3D Toolbar Overlay */}
-                    <div className="absolute right-3 bottom-3 flex flex-wrap items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={toggleExploded}
-                        className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium backdrop-blur-md transition ${
-                          isExploded
-                            ? 'border-[#5bb5b9] bg-[#5bb5b9] text-slate-950'
-                            : 'border-white/15 bg-black/70 text-slate-200 hover:border-[#5bb5b9]/50'
-                        }`}
-                      >
-                        <Layers className="h-3.5 w-3.5" />
-                        Vista Explosionada
-                      </button>
-                      <button
-                        type="button"
-                        onClick={toggleWireframe}
-                        className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium backdrop-blur-md transition ${
-                          isWireframe
-                            ? 'border-[#5bb5b9] bg-[#5bb5b9] text-slate-950'
-                            : 'border-white/15 bg-black/70 text-slate-200 hover:border-[#5bb5b9]/50'
-                        }`}
-                      >
-                        <Sparkles className="h-3.5 w-3.5" />
-                        Malla
-                      </button>
-                      <button
-                        type="button"
-                        onClick={toggleAutoRotate}
-                        className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium backdrop-blur-md transition ${
-                          autoRotate
-                            ? 'border-[#5bb5b9]/60 bg-[#5bb5b9]/20 text-[#5bb5b9]'
-                            : 'border-white/15 bg-black/70 text-slate-200 hover:border-[#5bb5b9]/50'
-                        }`}
-                      >
-                        <RotateCw className="h-3.5 w-3.5" />
-                        Rotar
-                      </button>
-                    </div>
-                  </>
-                )
-              ) : currentPhoto ? (
+                      {/* 3D Toolbar Overlay */}
+                      <div className="absolute right-3 bottom-3 flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={toggleExploded}
+                          className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium backdrop-blur-md transition ${
+                            isExploded
+                              ? 'border-[#5bb5b9] bg-[#5bb5b9] text-slate-950'
+                              : 'border-white/15 bg-black/70 text-slate-200 hover:border-[#5bb5b9]/50'
+                          }`}
+                        >
+                          <Layers className="h-3.5 w-3.5" />
+                          Vista Explosionada
+                        </button>
+                        <button
+                          type="button"
+                          onClick={toggleWireframe}
+                          className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium backdrop-blur-md transition ${
+                            isWireframe
+                              ? 'border-[#5bb5b9] bg-[#5bb5b9] text-slate-950'
+                              : 'border-white/15 bg-black/70 text-slate-200 hover:border-[#5bb5b9]/50'
+                          }`}
+                        >
+                          <Sparkles className="h-3.5 w-3.5" />
+                          Malla
+                        </button>
+                        <button
+                          type="button"
+                          onClick={toggleAutoRotate}
+                          className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium backdrop-blur-md transition ${
+                            autoRotate
+                              ? 'border-[#5bb5b9]/60 bg-[#5bb5b9]/20 text-[#5bb5b9]'
+                              : 'border-white/15 bg-black/70 text-slate-200 hover:border-[#5bb5b9]/50'
+                          }`}
+                        >
+                          <RotateCw className="h-3.5 w-3.5" />
+                          Rotar
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
+
+              {viewMode === 'photos' && (
+                currentPhoto ? (
                 <div className="relative flex h-full w-full flex-col">
                   <div className="relative flex-1 overflow-hidden p-3">
                     <ZoomableTechnicalStage
@@ -308,6 +329,7 @@ export const ProjectInspectorModal: React.FC<ProjectInspectorModalProps> = ({ pr
                 <div className="flex h-full items-center justify-center text-sm text-slate-400">
                   Sin imágenes cargadas.
                 </div>
+                )
               )}
             </div>
           </div>

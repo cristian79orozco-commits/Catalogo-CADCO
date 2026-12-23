@@ -22,6 +22,51 @@ function sanitizeFileName(name: string): string {
     .toLowerCase();
 }
 
+function getContentTypeForFile(fileName: string, fallbackType: string): string {
+  const ext = fileName.split('.').pop()?.toLowerCase() ?? '';
+  if (ext === 'glb') return 'model/gltf-binary';
+  if (ext === 'gltf') return 'model/gltf+json';
+  if (ext === 'step' || ext === 'stp') return 'application/step';
+  if (ext === 'stl') return 'model/stl';
+  if (ext === 'obj') return 'text/plain;charset=utf-8';
+  return fallbackType || 'application/octet-stream';
+}
+
+/**
+ * Uploads a binary Blob (e.g. compiled fast .glb preview) to Supabase Storage
+ * and returns its public CDN URL with long-lived cache headers.
+ */
+export async function uploadBlobToSupabaseStorage(
+  blob: Blob,
+  folder: 'models' | 'hero-models' | 'hero-videos',
+  fileName: string
+): Promise<string | null> {
+  if (!supabase) return null;
+
+  try {
+    const safeName = sanitizeFileName(fileName || 'asset');
+    const path = `${folder}/${Date.now()}-${safeName}`;
+    const contentType = getContentTypeForFile(safeName, blob.type);
+
+    const { error: uploadError } = await supabase.storage
+      .from(STORAGE_BUCKET)
+      .upload(path, blob, {
+        contentType,
+        cacheControl: '31536000',
+        upsert: true,
+      });
+
+    if (uploadError) {
+      return null;
+    }
+
+    const { data } = supabase.storage.from(STORAGE_BUCKET).getPublicUrl(path);
+    return data?.publicUrl ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Uploads a Base64 Data URL (3D CAD model or optimized Hero video) to the
  * Supabase Storage `cadco-media` bucket and returns its public CDN URL.
@@ -39,23 +84,7 @@ export async function uploadMediaToSupabaseStorage(
 
   try {
     const blob = dataUrlToBlob(dataUrl);
-    const safeName = sanitizeFileName(fileName || 'asset');
-    const path = `${folder}/${Date.now()}-${safeName}`;
-
-    const { error: uploadError } = await supabase.storage
-      .from(STORAGE_BUCKET)
-      .upload(path, blob, {
-        contentType: blob.type || 'application/octet-stream',
-        cacheControl: '31536000',
-        upsert: true,
-      });
-
-    if (uploadError) {
-      return null;
-    }
-
-    const { data } = supabase.storage.from(STORAGE_BUCKET).getPublicUrl(path);
-    return data?.publicUrl ?? null;
+    return await uploadBlobToSupabaseStorage(blob, folder, fileName);
   } catch {
     return null;
   }

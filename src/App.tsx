@@ -24,6 +24,7 @@ import { CertificatesSection } from './components/sections/CertificatesSection';
 import { TrainingSection } from './components/sections/TrainingSection';
 import { ContactSection } from './components/sections/ContactSection';
 import { WhatsAppFloatingButton } from './components/common/WhatsAppFloatingButton';
+import { scheduleCadWarmup } from './utils/cadCacheService';
 
 const ProjectInspectorModal = React.lazy(() =>
   import('./components/catalog/ProjectInspectorModal').then((m) => ({
@@ -77,6 +78,12 @@ export function App() {
       unsubscribe();
     };
   }, [syncFromUrl, initAdminSession, fetchLiveCatalog, subscribeRealtime]);
+
+  useEffect(() => {
+    if (projects.length > 0) {
+      scheduleCadWarmup(projects);
+    }
+  }, [projects]);
 
   const filteredProjects = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();

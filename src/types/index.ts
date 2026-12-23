@@ -28,6 +28,9 @@ export interface GalleryPhoto {
 export interface CustomCadFile {
   name: string;
   dataUrl: string;
+  fastGlbUrl?: string;
+  sizeKb?: number;
+  fastGlbSizeKb?: number;
 }
 
 export interface HeroVideoFile {
