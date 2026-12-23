@@ -64,6 +64,7 @@ export function App() {
   const syncFromUrl = useCatalogStore((s) => s.syncFromUrl);
   const fetchLiveCatalog = useCatalogStore((s) => s.fetchLiveCatalog);
   const subscribeRealtime = useCatalogStore((s) => s.subscribeRealtime);
+  const subscribeAuthChanges = useCatalogStore((s) => s.subscribeAuthChanges);
   const initAdminSession = useCatalogStore((s) => s.initAdminSession);
   const openAdminModal = useCatalogStore((s) => s.openAdminModal);
 
@@ -74,10 +75,12 @@ export function App() {
     void initAdminSession();
     void fetchLiveCatalog();
     const unsubscribe = subscribeRealtime();
+    const unsubscribeAuth = subscribeAuthChanges();
     return () => {
       unsubscribe();
+      unsubscribeAuth();
     };
-  }, [syncFromUrl, initAdminSession, fetchLiveCatalog, subscribeRealtime]);
+  }, [syncFromUrl, initAdminSession, fetchLiveCatalog, subscribeRealtime, subscribeAuthChanges]);
 
   useEffect(() => {
     if (projects.length > 0) {

@@ -122,7 +122,7 @@ export const TrainingSection: React.FC = () => {
                     <a
                       href={trackWhatsappUrl}
                       target="_blank"
-                      rel="noreferrer"
+                      rel="noopener noreferrer"
                       className="cadco-btn-primary min-h-[44px] w-full px-5 py-2.5 text-sm whitespace-nowrap"
                     >
                       <MessageCircle className="h-4 w-4 shrink-0" />

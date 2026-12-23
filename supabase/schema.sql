@@ -19,18 +19,37 @@ CREATE POLICY "Admin can view own admin record"
   ON public.admin_users
   FOR SELECT
   TO authenticated
-  USING (auth.uid() = user_id);
+  USING ((SELECT auth.uid()) = user_id);
 
--- Bloquear explícitamente cualquier escritura desde API pública en admin_users
+-- Bloquear explícitamente cualquier escritura desde API pública en admin_users (políticas RESTRICTIVE)
 DROP POLICY IF EXISTS "No public writes on admin_users" ON public.admin_users;
-CREATE POLICY "No public writes on admin_users"
+DROP POLICY IF EXISTS "Deny insert on admin_users" ON public.admin_users;
+DROP POLICY IF EXISTS "Deny update on admin_users" ON public.admin_users;
+DROP POLICY IF EXISTS "Deny delete on admin_users" ON public.admin_users;
+
+CREATE POLICY "Deny insert on admin_users"
   ON public.admin_users
-  FOR ALL
+  AS RESTRICTIVE
+  FOR INSERT
+  TO anon, authenticated
+  WITH CHECK (false);
+
+CREATE POLICY "Deny update on admin_users"
+  ON public.admin_users
+  AS RESTRICTIVE
+  FOR UPDATE
   TO anon, authenticated
   USING (false)
   WITH CHECK (false);
 
--- 2. Función verificadora segura (SECURITY DEFINER + search_path fijo)
+CREATE POLICY "Deny delete on admin_users"
+  ON public.admin_users
+  AS RESTRICTIVE
+  FOR DELETE
+  TO anon, authenticated
+  USING (false);
+
+-- 2. Función verificadora segura (SECURITY DEFINER + search_path fijo + solo authenticated)
 CREATE OR REPLACE FUNCTION public.is_cadco_admin()
 RETURNS boolean
 LANGUAGE sql
@@ -39,12 +58,15 @@ STABLE
 SET search_path = public
 AS $$
   SELECT EXISTS (
-    SELECT 1 FROM public.admin_users WHERE user_id = auth.uid()
+    SELECT 1
+    FROM public.admin_users
+    WHERE user_id = (SELECT auth.uid())
+      AND (SELECT auth.uid()) IS NOT NULL
   );
 $$;
 
-REVOKE ALL ON FUNCTION public.is_cadco_admin() FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.is_cadco_admin() TO anon, authenticated;
+REVOKE ALL ON FUNCTION public.is_cadco_admin() FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.is_cadco_admin() TO authenticated;
 
 -- 3. Tabla de Proyectos CAD
 CREATE TABLE IF NOT EXISTS public.catalog_projects (
@@ -281,9 +303,30 @@ BEGIN
 END $$;
 
 -- 8. Bucket de Supabase Storage para modelos 3D (.GLB/.STEP/.STL) y videos optimizados del Hero
-INSERT INTO storage.buckets (id, name, public)
-VALUES ('cadco-media', 'cadco-media', true)
-ON CONFLICT (id) DO NOTHING;
+--    Incluye límite de 50 MB y lista blanca de MIME seguros (bloquea HTML/SVG/JS).
+INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+VALUES (
+  'cadco-media',
+  'cadco-media',
+  true,
+  52428800,
+  ARRAY[
+    'model/gltf-binary',
+    'model/gltf+json',
+    'model/stl',
+    'application/step',
+    'application/octet-stream',
+    'text/plain',
+    'video/mp4',
+    'video/webm',
+    'image/webp',
+    'image/png',
+    'image/jpeg'
+  ]
+)
+ON CONFLICT (id) DO UPDATE SET
+  file_size_limit = EXCLUDED.file_size_limit,
+  allowed_mime_types = EXCLUDED.allowed_mime_types;
 
 DROP POLICY IF EXISTS "Public read cadco-media" ON storage.objects;
 CREATE POLICY "Public read cadco-media"
@@ -332,6 +375,7 @@ ALTER TABLE public.system_heartbeat ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "No direct writes on system_heartbeat" ON public.system_heartbeat;
 CREATE POLICY "No direct writes on system_heartbeat"
   ON public.system_heartbeat
+  AS RESTRICTIVE
   FOR ALL
   TO anon, authenticated
   USING (false)
@@ -374,3 +418,42 @@ $$;
 
 REVOKE ALL ON FUNCTION public.ping_keep_alive() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.ping_keep_alive() TO anon, authenticated;
+
+-- 10. Principio de menor privilegio (Defense-in-Depth en GRANTs de tablas)
+--     Elimina TRUNCATE, TRIGGER, REFERENCES y escrituras de anon a nivel de motor SQL.
+REVOKE ALL ON TABLE
+  public.admin_users,
+  public.brand_config,
+  public.catalog_projects,
+  public.digital_certificates,
+  public.training_tracks,
+  public.system_heartbeat
+FROM anon, authenticated;
+
+GRANT SELECT ON TABLE
+  public.brand_config,
+  public.catalog_projects,
+  public.digital_certificates,
+  public.training_tracks
+TO anon, authenticated;
+
+GRANT INSERT, UPDATE, DELETE ON TABLE
+  public.brand_config,
+  public.catalog_projects,
+  public.digital_certificates,
+  public.training_tracks
+TO authenticated;
+
+GRANT SELECT ON TABLE public.admin_users TO authenticated;
+
+-- Revocar ejecución pública de trigger interno si existe en el proyecto
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM pg_proc p
+    JOIN pg_namespace n ON p.pronamespace = n.oid
+    WHERE n.nspname = 'public' AND p.proname = 'rls_auto_enable'
+  ) THEN
+    REVOKE ALL ON FUNCTION public.rls_auto_enable() FROM PUBLIC, anon, authenticated;
+  END IF;
+END $$;

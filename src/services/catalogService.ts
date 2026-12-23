@@ -1,5 +1,5 @@
 import { supabase } from '../lib/supabase';
-import { DEFAULT_BRAND_CONFIG, DEFAULT_SECTION_COPY } from '../data/catalogData';
+import { DEFAULT_SECTION_COPY } from '../data/catalogData';
 import { uploadMediaToSupabaseStorage } from './storageService';
 import type {
   BrandConfig,
@@ -211,7 +211,6 @@ function mapRowToBrand(row: BrandConfigRow): BrandConfig {
     contactSubtitle: row.contact_subtitle,
     contactEmail: row.contact_email,
     whatsappNumber: row.whatsapp_number,
-    adminPin: DEFAULT_BRAND_CONFIG.adminPin,
     ...(row.hero_cad_file ? { heroCadFile: row.hero_cad_file } : {}),
     ...(row.hero_video_file ? { heroVideoFile: row.hero_video_file } : {}),
     heroShowcaseMode: row.hero_showcase_mode ?? 'auto',
@@ -472,29 +471,31 @@ export async function signInAdminWithSupabase(
   password: string
 ): Promise<{ email: string }> {
   if (!supabase) {
-    throw new Error('Supabase no está configurado en las variables de entorno.');
+    throw new Error('El servicio de autenticación no está disponible.');
+  }
+
+  const normalizedEmail = email.trim().toLowerCase();
+  if (!normalizedEmail || !password) {
+    throw new Error('Ingresa correo y contraseña válidos.');
   }
 
   const { data, error } = await supabase.auth.signInWithPassword({
-    email: email.trim(),
+    email: normalizedEmail,
     password,
   });
 
   if (error) {
-    if (error.message.toLowerCase().includes('invalid login credentials')) {
-      throw new Error(
-        'Correo o contraseña incorrectos en Supabase Auth. Si creaste el usuario por invitación o sin confirmar, actualiza su contraseña desde el SQL Editor de Supabase.'
-      );
+    const msg = error.message.toLowerCase();
+    if (msg.includes('rate limit') || msg.includes('too many requests')) {
+      throw new Error('Demasiados intentos. Espera un momento antes de volver a intentar.');
     }
-    if (error.message.toLowerCase().includes('email not confirmed')) {
-      throw new Error('Tu correo en Supabase Auth aún no está confirmado.');
-    }
-    throw new Error(error.message || 'Credenciales inválidas.');
+    // Generic message prevents account enumeration & hides backend implementation details
+    throw new Error('Credenciales incorrectas o acceso no autorizado.');
   }
 
   const user = data.user;
   if (!user) {
-    throw new Error('No se pudo iniciar sesión.');
+    throw new Error('Credenciales incorrectas o acceso no autorizado.');
   }
 
   const { data: adminRow, error: adminCheckError } = await supabase
@@ -504,18 +505,20 @@ export async function signInAdminWithSupabase(
     .maybeSingle();
 
   if (adminCheckError || !adminRow) {
-    await supabase.auth.signOut();
-    throw new Error(
-      'Tu usuario inició sesión, pero no está autorizado en la tabla admin_users.'
-    );
+    await supabase.auth.signOut().catch(() => {});
+    throw new Error('Credenciales incorrectas o acceso no autorizado.');
   }
 
-  return { email: user.email ?? email.trim() };
+  return { email: user.email ?? normalizedEmail };
 }
 
 export async function signOutAdminFromSupabase() {
   if (!supabase) return;
-  await supabase.auth.signOut();
+  try {
+    await supabase.auth.signOut({ scope: 'global' });
+  } catch {
+    await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+  }
 }
 
 export async function checkCurrentAdminSession(): Promise<{
@@ -524,25 +527,42 @@ export async function checkCurrentAdminSession(): Promise<{
 }> {
   if (!supabase) return { isAdmin: false, email: null };
 
+  // Server-verified JWT check (never trust unverified local storage alone)
   const {
-    data: { session },
-  } = await supabase.auth.getSession();
+    data: { user },
+    error: userError,
+  } = await supabase.auth.getUser();
 
-  if (!session?.user) {
+  if (userError || !user) {
     return { isAdmin: false, email: null };
   }
 
-  const { data: adminRow } = await supabase
+  const { data: adminRow, error: adminError } = await supabase
     .from('admin_users')
     .select('user_id')
-    .eq('user_id', session.user.id)
+    .eq('user_id', user.id)
     .maybeSingle();
 
-  if (!adminRow) {
+  if (adminError || !adminRow) {
+    await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
     return { isAdmin: false, email: null };
   }
 
-  return { isAdmin: true, email: session.user.email ?? null };
+  return { isAdmin: true, email: user.email ?? null };
+}
+
+export function subscribeToAdminAuthChanges(onInvalidated: () => void): () => void {
+  if (!supabase) return () => {};
+  const {
+    data: { subscription },
+  } = supabase.auth.onAuthStateChange((event) => {
+    if (event === 'SIGNED_OUT') {
+      onInvalidated();
+    }
+  });
+  return () => {
+    subscription.unsubscribe();
+  };
 }
 
 export function subscribeToCatalogRealtime(onRemoteChange: () => void): () => void {

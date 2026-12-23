@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Check, Copy, Mail, MessageCircle, Send } from 'lucide-react';
 import { useCatalogStore } from '../../store/useCatalogStore';
+import { buildSafeMailtoHref } from '../../utils/security';
 import { buildGeneralQuoteMessage, buildWhatsAppUrl } from '../../utils/whatsapp';
 
 export const ContactSection: React.FC = () => {
@@ -33,6 +34,11 @@ export const ContactSection: React.FC = () => {
     brandConfig.whatsappNumber,
     buildGeneralQuoteMessage(brandConfig.brandName)
   );
+  const mailtoHref = buildSafeMailtoHref(
+    brandConfig.contactEmail,
+    `Cotización ${brandConfig.brandName}: ${service}`,
+    `Hola ${brandConfig.brandName},\n\nSoy ${name || 'un interesado'}.\nServicio: ${service}\n\nDetalle:\n${message}`
+  );
 
   return (
     <section id="contacto" className="py-2 sm:py-4">
@@ -59,7 +65,7 @@ export const ContactSection: React.FC = () => {
               <a
                 href={directWhatsappUrl}
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 className="inline-flex min-h-[40px] items-center justify-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2 text-xs font-semibold text-emerald-300 whitespace-nowrap transition hover:bg-emerald-500/20"
               >
                 <MessageCircle className="h-4 w-4 shrink-0" />
@@ -128,7 +134,7 @@ export const ContactSection: React.FC = () => {
               <a
                 href={whatsappUrl}
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 className="cadco-btn-primary min-h-[44px] px-4 py-2.5 text-sm whitespace-nowrap"
               >
                 <MessageCircle className="h-4 w-4 shrink-0" />
@@ -155,17 +161,15 @@ export const ContactSection: React.FC = () => {
                 </>
               )}
             </button>
-            <a
-              href={`mailto:${brandConfig.contactEmail}?subject=${encodeURIComponent(
-                `Cotización ${brandConfig.brandName}: ${service}`
-              )}&body=${encodeURIComponent(
-                `Hola ${brandConfig.brandName},\n\nSoy ${name || 'un interesado'}.\nServicio: ${service}\n\nDetalle:\n${message}`
-              )}`}
-              className="cadco-btn-secondary min-h-[44px] px-4 py-2.5 text-sm whitespace-nowrap"
-            >
-              <Send className="h-4 w-4 shrink-0 text-[#5bb5b9]" />
-              Enviar por Correo
-            </a>
+            {mailtoHref && (
+              <a
+                href={mailtoHref}
+                className="cadco-btn-secondary min-h-[44px] px-4 py-2.5 text-sm whitespace-nowrap"
+              >
+                <Send className="h-4 w-4 shrink-0 text-[#5bb5b9]" />
+                Enviar por Correo
+              </a>
+            )}
           </div>
         </form>
       </div>

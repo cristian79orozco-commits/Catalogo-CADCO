@@ -50,6 +50,13 @@ import {
 } from '../../utils/cadCacheService';
 import { optimizeVideoForHero } from '../../utils/videoOptimizer';
 import {
+  isSafeEmail,
+  sanitizeBrandConfig,
+  validateCadUploadFile,
+  validateImageUploadFile,
+  validateVideoUploadFile,
+} from '../../utils/security';
+import {
   buildWhatsAppUrl,
   formatWhatsAppDisplay,
   normalizeWhatsAppNumber,
@@ -159,6 +166,11 @@ export const AdminStudioModal: React.FC = () => {
   const [emailInput, setEmailInput] = useState('');
   const [passwordInput, setPasswordInput] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [failedAttempts, setFailedAttempts] = useState(0);
+  const [lockoutUntil, setLockoutUntil] = useState<number | null>(null);
+  const [lockoutRemainingSec, setLockoutRemainingSec] = useState(0);
+  const [showExitConfirm, setShowExitConfirm] = useState(false);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [isSyncingAll, setIsSyncingAll] = useState(false);
   const [activeTab, setActiveTab] = useState<AdminTab>('projects');
   const [projectFilter, setProjectFilter] = useState('');
@@ -178,6 +190,119 @@ export const AdminStudioModal: React.FC = () => {
   const [publishError, setPublishError] = useState<string | null>(null);
 
   const backupInputRef = useRef<HTMLInputElement>(null);
+  const logoutHandlerRef = useRef<(reason?: string) => Promise<void>>(async () => {});
+
+  const hasUnsavedChanges = Boolean(isBrandDirty || editingProject || editingCert);
+
+  const resetLocalAdminState = () => {
+    setEmailInput('');
+    setPasswordInput('');
+    setShowPassword(false);
+    setShowExitConfirm(false);
+    setEditingProject(null);
+    setEditingCert(null);
+    setIsBrandDirty(false);
+    setSaveError(null);
+    setPublishError(null);
+    setConversionStatus(null);
+    setNewSkillInput('');
+  };
+
+  const handleSecureLogout = async (reason?: string) => {
+    if (isLoggingOut) return;
+    setIsLoggingOut(true);
+    try {
+      await logoutAdmin();
+      resetLocalAdminState();
+      if (reason) {
+        toast.warning(reason);
+      } else {
+        toast.success('Sesión cerrada de forma segura.');
+      }
+    } finally {
+      setIsLoggingOut(false);
+    }
+  };
+
+  const handleRequestCloseModal = () => {
+    if (isAdminAuthenticated) {
+      // Never allow leaving Admin Studio while keeping an authenticated session active
+      setShowExitConfirm(true);
+      return;
+    }
+    resetLocalAdminState();
+    closeAdminModal();
+  };
+
+  // Clear credentials whenever modal closes or auth state drops
+  useEffect(() => {
+    if (!isAdminOpen) {
+      setEmailInput('');
+      setPasswordInput('');
+      setShowPassword(false);
+      setShowExitConfirm(false);
+    }
+  }, [isAdminOpen]);
+
+  // Countdown timer for temporary client-side login cooldown
+  useEffect(() => {
+    if (!lockoutUntil) {
+      setLockoutRemainingSec(0);
+      return;
+    }
+    const tick = () => {
+      const diff = Math.max(0, Math.ceil((lockoutUntil - Date.now()) / 1000));
+      setLockoutRemainingSec(diff);
+      if (diff === 0) {
+        setLockoutUntil(null);
+        setFailedAttempts(0);
+      }
+    };
+    tick();
+    const id = window.setInterval(tick, 1000);
+    return () => window.clearInterval(id);
+  }, [lockoutUntil]);
+
+  useEffect(() => {
+    logoutHandlerRef.current = handleSecureLogout;
+  });
+
+  // Auto-logout after 15 minutes of inactivity inside Admin Studio
+  useEffect(() => {
+    if (!isAdminAuthenticated) return;
+    const IDLE_LIMIT_MS = 15 * 60 * 1000;
+    let timer = window.setTimeout(() => {
+      void logoutHandlerRef.current(
+        'Sesión cerrada automáticamente tras 15 minutos de inactividad.'
+      );
+    }, IDLE_LIMIT_MS);
+
+    const resetIdleTimer = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        void logoutHandlerRef.current(
+          'Sesión cerrada automáticamente tras 15 minutos de inactividad.'
+        );
+      }, IDLE_LIMIT_MS);
+    };
+
+    const events: Array<keyof WindowEventMap> = [
+      'mousemove',
+      'mousedown',
+      'keydown',
+      'touchstart',
+      'scroll',
+    ];
+    for (const ev of events) {
+      window.addEventListener(ev, resetIdleTimer, { passive: true });
+    }
+    return () => {
+      window.clearTimeout(timer);
+      for (const ev of events) {
+        window.removeEventListener(ev, resetIdleTimer);
+      }
+    };
+  }, [isAdminAuthenticated]);
 
   useEffect(() => {
     if (isAdminOpen && !isBrandDirty) {
@@ -209,10 +334,32 @@ export const AdminStudioModal: React.FC = () => {
 
   const handleSupabaseLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    const ok = await loginAdminWithSupabase(emailInput, passwordInput);
+    if (lockoutRemainingSec > 0) return;
+    const trimmedEmail = emailInput.trim();
+    if (!isSafeEmail(trimmedEmail)) {
+      notifyError('Ingresa un correo electrónico válido.');
+      return;
+    }
+    if (!passwordInput) {
+      notifyError('Ingresa tu contraseña.');
+      return;
+    }
+    const ok = await loginAdminWithSupabase(trimmedEmail, passwordInput);
     if (ok) {
+      setFailedAttempts(0);
+      setLockoutUntil(null);
+      setEmailInput('');
       setPasswordInput('');
+      setShowPassword(false);
       notifySuccess('Sesión de administrador iniciada.');
+    } else {
+      const nextAttempts = failedAttempts + 1;
+      setFailedAttempts(nextAttempts);
+      setPasswordInput('');
+      if (nextAttempts >= 5) {
+        setLockoutUntil(Date.now() + 60_000);
+        toast.error('Demasiados intentos fallidos. Acceso bloqueado por 60 segundos.');
+      }
     }
   };
 
@@ -223,6 +370,7 @@ export const AdminStudioModal: React.FC = () => {
 
     for (const file of Array.from(files)) {
       try {
+        validateImageUploadFile(file);
         const res = await convertImageToWebp(file, 1600, 0.84);
         newPhotos.push({
           id: `photo-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -236,8 +384,10 @@ export const AdminStudioModal: React.FC = () => {
         logs.push(
           `${file.name}: ${res.originalSizeKb}KB → ${res.webpSizeKb}KB WebP (-${res.savingsPercent}%)`
         );
-      } catch {
-        logs.push(`Error al convertir ${file.name}`);
+      } catch (err) {
+        logs.push(
+          err instanceof Error ? err.message : `Error al convertir ${file.name}`
+        );
       }
     }
 
@@ -248,12 +398,15 @@ export const AdminStudioModal: React.FC = () => {
     setConversionStatus(logs.join(' | '));
     if (newPhotos.length > 0) {
       notifySuccess(`${newPhotos.length} imagen(es) optimizada(s) a .WebP.`);
+    } else if (logs.length > 0) {
+      notifyError(logs[0]);
     }
   };
 
   const processCadFileUpload = async (file: File): Promise<CustomCadFile | null> => {
     setSaveError(null);
     try {
+      validateCadUploadFile(file);
       const optimized = await optimizeCadFile(file);
       if (optimized.savingsPercent > 0) {
         setConversionStatus(
@@ -358,6 +511,7 @@ export const AdminStudioModal: React.FC = () => {
     if (!file) return;
     setVideoProgress(0);
     try {
+      validateVideoUploadFile(file);
       const optimized = await optimizeVideoForHero(file, (pct) => setVideoProgress(pct));
       setDraftBrand((prev) => ({
         ...prev,
@@ -389,17 +543,27 @@ export const AdminStudioModal: React.FC = () => {
 
   const handleCertImageUpload = async (file: File | undefined) => {
     if (!file || !editingCert) return;
-    const res = await convertImageToWebp(file, 1600, 0.88);
-    setEditingCert({ ...editingCert, imageDataUrl: res.dataUrl });
-    setConversionStatus(
-      `Certificado convertido a .webp: ${res.originalSizeKb}KB → ${res.webpSizeKb}KB (-${res.savingsPercent}%)`
-    );
-    notifySuccess('Imagen de certificado optimizada a .WebP.');
+    try {
+      validateImageUploadFile(file);
+      const res = await convertImageToWebp(file, 1600, 0.88);
+      setEditingCert({ ...editingCert, imageDataUrl: res.dataUrl });
+      setConversionStatus(
+        `Certificado convertido a .webp: ${res.originalSizeKb}KB → ${res.webpSizeKb}KB (-${res.savingsPercent}%)`
+      );
+      notifySuccess('Imagen de certificado optimizada a .WebP.');
+    } catch (err) {
+      notifyError(err instanceof Error ? err.message : 'No se pudo procesar la imagen.');
+    }
   };
 
   const handleExportBackup = () => {
     const payload = JSON.stringify(
-      { projects, certificates, trainingTracks, brandConfig },
+      {
+        projects,
+        certificates,
+        trainingTracks,
+        brandConfig: sanitizeBrandConfig(brandConfig),
+      },
       null,
       2
     );
@@ -476,7 +640,7 @@ export const AdminStudioModal: React.FC = () => {
   };
 
   return (
-    <Dialog open={isAdminOpen} onClose={closeAdminModal} className="relative z-50">
+    <Dialog open={isAdminOpen} onClose={handleRequestCloseModal} className="relative z-50">
       <DialogBackdrop
         transition
         className="fixed inset-0 bg-black/85 backdrop-blur-md transition duration-200 data-closed:opacity-0"
@@ -498,13 +662,13 @@ export const AdminStudioModal: React.FC = () => {
                     CADCO Admin Studio
                   </DialogTitle>
                   <p className="text-xs text-slate-400">
-                    Acceso protegido con Supabase Auth
+                    Acceso privado restringido
                   </p>
                 </div>
               </div>
               <button
                 type="button"
-                onClick={closeAdminModal}
+                onClick={handleRequestCloseModal}
                 aria-label="Cerrar"
                 className="rounded-xl border border-white/10 p-2 text-slate-400 transition hover:border-white/25 hover:text-white"
               >
@@ -513,37 +677,63 @@ export const AdminStudioModal: React.FC = () => {
             </div>
 
             {isSupabaseConfigured ? (
-              <form onSubmit={handleSupabaseLogin} className="mt-6 space-y-4">
+              <form
+                onSubmit={handleSupabaseLogin}
+                autoComplete="off"
+                className="mt-6 space-y-4"
+              >
                 <div>
-                  <label className="mb-1.5 block text-xs font-medium text-slate-300">
+                  <label
+                    htmlFor="cadco-admin-identity"
+                    className="mb-1.5 block text-xs font-medium text-slate-300"
+                  >
                     Correo de Administrador
                   </label>
                   <div className="relative">
                     <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
                     <input
-                      type="email"
+                      id="cadco-admin-identity"
+                      name="cadco-admin-identity"
+                      type="text"
+                      inputMode="email"
                       required
                       autoFocus
+                      autoComplete="off"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      data-lpignore="true"
+                      data-1p-ignore="true"
+                      data-form-type="other"
                       value={emailInput}
                       onChange={(e) => setEmailInput(e.target.value)}
-                      placeholder="admin@cadco.com"
+                      placeholder="Ingresa tu correo"
                       className="cadco-input w-full py-2.5 pr-4 pl-10 text-sm"
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label className="mb-1.5 block text-xs font-medium text-slate-300">
+                  <label
+                    htmlFor="cadco-admin-secret"
+                    className="mb-1.5 block text-xs font-medium text-slate-300"
+                  >
                     Contraseña
                   </label>
                   <div className="relative">
                     <KeyRound className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
                     <input
+                      id="cadco-admin-secret"
+                      name="cadco-admin-secret"
                       type={showPassword ? 'text' : 'password'}
                       required
+                      autoComplete="new-password"
+                      data-lpignore="true"
+                      data-1p-ignore="true"
+                      data-form-type="other"
                       value={passwordInput}
                       onChange={(e) => setPasswordInput(e.target.value)}
-                      placeholder="Tu contraseña de Supabase"
+                      placeholder="Ingresa tu contraseña"
                       className="cadco-input w-full py-2.5 pr-10 pl-10 text-sm"
                     />
                     <button
@@ -567,26 +757,39 @@ export const AdminStudioModal: React.FC = () => {
                   </p>
                 )}
 
+                {lockoutRemainingSec > 0 && (
+                  <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 font-mono-tech text-[11px] text-amber-300">
+                    Demasiados intentos. Espera {lockoutRemainingSec}s antes de reintentar.
+                  </p>
+                )}
+
                 <button
                   type="submit"
-                  disabled={isAuthLoading}
-                  className="cadco-btn-primary w-full py-2.5 text-sm disabled:opacity-50"
+                  disabled={isAuthLoading || lockoutRemainingSec > 0}
+                  className="cadco-btn-primary w-full min-h-[44px] py-2.5 text-sm disabled:opacity-50"
                 >
-                  {isAuthLoading ? 'Verificando acceso...' : 'Ingresar al Studio CADCO'}
+                  {isAuthLoading
+                    ? 'Verificando acceso...'
+                    : lockoutRemainingSec > 0
+                      ? `Bloqueado (${lockoutRemainingSec}s)`
+                      : 'Ingresar al Studio CADCO'}
                 </button>
+
+                <p className="flex items-center justify-center gap-1.5 text-[11px] text-slate-500">
+                  <ShieldCheck className="h-3.5 w-3.5 text-[#5bb5b9]/80" />
+                  <span>Sesión temporal cifrada · Sin autocompletado</span>
+                </p>
               </form>
             ) : (
               <div className="mt-6 rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs leading-relaxed text-amber-200">
-                Faltan las variables de entorno <code>VITE_SUPABASE_URL</code> y{' '}
-                <code>VITE_SUPABASE_ANON_KEY</code>. Configúralas en <code>.env</code> (local) o
-                en GitHub Secrets (producción) para habilitar el acceso seguro.
+                El entorno de autenticación seguro no está configurado en este despliegue. Por seguridad, el acceso administrativo permanece deshabilitado.
               </div>
             )}
           </DialogPanel>
         ) : (
           <DialogPanel
             transition
-            className="flex h-[100dvh] w-full max-w-7xl flex-col overflow-hidden bg-[#0b0e13] shadow-[0_24px_90px_-16px_rgba(0,0,0,0.9)] transition duration-200 data-closed:scale-95 data-closed:opacity-0 sm:h-[92vh] sm:rounded-2xl sm:border sm:border-[#5bb5b9]/35 lg:flex-row"
+            className="relative flex h-[100dvh] w-full max-w-7xl flex-col overflow-hidden bg-[#0b0e13] shadow-[0_24px_90px_-16px_rgba(0,0,0,0.9)] transition duration-200 data-closed:scale-95 data-closed:opacity-0 sm:h-[92vh] sm:rounded-2xl sm:border sm:border-[#5bb5b9]/35 lg:flex-row"
           >
             {/* DESKTOP WORKSTATION SIDEBAR */}
             <aside className="hidden w-64 shrink-0 flex-col justify-between border-r border-white/10 bg-[#070a0f] p-4 lg:flex">
@@ -673,11 +876,12 @@ export const AdminStudioModal: React.FC = () => {
                 )}
                 <button
                   type="button"
-                  onClick={logoutAdmin}
-                  className="flex w-full items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-xs font-medium text-slate-300 transition hover:border-rose-400/50 hover:bg-rose-500/10 hover:text-rose-300"
+                  disabled={isLoggingOut}
+                  onClick={() => void handleSecureLogout()}
+                  className="flex w-full min-h-[40px] items-center justify-center gap-2 rounded-xl border border-rose-500/25 bg-rose-500/10 px-3 py-2 text-xs font-semibold text-rose-300 transition hover:border-rose-400/60 hover:bg-rose-500/20 disabled:opacity-50"
                 >
                   <LogOut className="h-3.5 w-3.5" />
-                  Cerrar Sesión
+                  {isLoggingOut ? 'Cerrando...' : 'Cerrar Sesión'}
                 </button>
               </div>
             </aside>
@@ -715,17 +919,19 @@ export const AdminStudioModal: React.FC = () => {
                   )}
                   <button
                     type="button"
-                    onClick={logoutAdmin}
+                    disabled={isLoggingOut}
+                    onClick={() => void handleSecureLogout()}
                     aria-label="Cerrar sesión"
-                    className="inline-flex items-center gap-1 rounded-xl border border-white/15 bg-white/5 px-2.5 py-1.5 text-xs text-slate-300 hover:border-rose-400/50 hover:text-rose-300 lg:hidden"
+                    className="inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-xs font-medium text-rose-300 hover:border-rose-400/60 lg:hidden disabled:opacity-50"
                   >
                     <LogOut className="h-3.5 w-3.5" />
                     <span className="hidden sm:inline">Salir</span>
                   </button>
                   <button
                     type="button"
-                    onClick={closeAdminModal}
-                    aria-label="Cerrar panel"
+                    onClick={handleRequestCloseModal}
+                    aria-label="Cerrar sesión y salir de Admin Studio"
+                    title="Cerrar sesión y salir"
                     className="rounded-xl border border-white/15 bg-white/5 p-2 text-slate-300 transition hover:border-[#5bb5b9] hover:text-white"
                   >
                     <X className="h-4 w-4" />
@@ -2067,7 +2273,7 @@ export const AdminStudioModal: React.FC = () => {
                                   <a
                                     href={testUrl}
                                     target="_blank"
-                                    rel="noreferrer"
+                                    rel="noopener noreferrer"
                                     className="inline-flex items-center gap-1 rounded-md border border-[#5bb5b9]/40 bg-[#5bb5b9]/10 px-2 py-0.5 font-medium text-[#5bb5b9] transition hover:bg-[#5bb5b9]/20"
                                   >
                                     <MessageCircle className="h-3 w-3" />
@@ -2077,21 +2283,6 @@ export const AdminStudioModal: React.FC = () => {
                               );
                             })()}
                           </div>
-                          {!isSupabaseConfigured && (
-                            <div>
-                              <label className="mb-1.5 block text-xs text-slate-400">
-                                PIN de Administrador
-                              </label>
-                              <input
-                                value={draftBrand.adminPin}
-                                onChange={(e) => {
-                                  setDraftBrand({ ...draftBrand, adminPin: e.target.value });
-                                  setIsBrandDirty(true);
-                                }}
-                                className="cadco-input w-full px-3 py-2 font-mono-tech text-sm"
-                              />
-                            </div>
-                          )}
                         </div>
 
                         <div>
@@ -2627,11 +2818,30 @@ export const AdminStudioModal: React.FC = () => {
 
                         <div className="mt-4 space-y-3">
                           <div>
-                            <label className="mb-1.5 block text-xs text-slate-400">
-                              GitHub Token (se guarda solo en tu navegador)
-                            </label>
+                            <div className="mb-1.5 flex items-center justify-between gap-2">
+                              <label
+                                htmlFor="cadco-gh-token"
+                                className="block text-xs text-slate-400"
+                              >
+                                GitHub Token (solo en memoria · se borra al cerrar sesión)
+                              </label>
+                              {githubToken && (
+                                <button
+                                  type="button"
+                                  onClick={() => setGithubToken('')}
+                                  className="text-[11px] font-medium text-rose-300 hover:underline"
+                                >
+                                  Limpiar token
+                                </button>
+                              )}
+                            </div>
                             <input
+                              id="cadco-gh-token"
+                              name="cadco-gh-token"
                               type="password"
+                              autoComplete="new-password"
+                              data-lpignore="true"
+                              data-1p-ignore="true"
                               value={githubToken}
                               onChange={(e) => {
                                 setGithubToken(e.target.value);
@@ -2728,6 +2938,73 @@ export const AdminStudioModal: React.FC = () => {
                 </AnimatePresence>
               </div>
             </div>
+
+            {/* SECURE EXIT CONFIRMATION OVERLAY (Prevents leaving session open) */}
+            <AnimatePresence>
+              {showExitConfirm && (
+                <motion.div
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.16 }}
+                  className="absolute inset-0 z-30 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+                  role="alertdialog"
+                  aria-modal="true"
+                  aria-labelledby="cadco-exit-confirm-title"
+                >
+                  <motion.div
+                    initial={{ opacity: 0, scale: 0.95, y: 8 }}
+                    animate={{ opacity: 1, scale: 1, y: 0 }}
+                    exit={{ opacity: 0, scale: 0.95, y: 8 }}
+                    transition={{ duration: 0.18 }}
+                    className="w-full max-w-md rounded-2xl border border-[#5bb5b9]/35 bg-[#0b0e13] p-6 shadow-[0_24px_80px_-16px_rgba(0,0,0,0.9)]"
+                  >
+                    <div className="flex items-start gap-3.5">
+                      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-rose-500/35 bg-rose-500/10 text-rose-300">
+                        <LogOut className="h-5 w-5" />
+                      </div>
+                      <div className="min-w-0">
+                        <h3
+                          id="cadco-exit-confirm-title"
+                          className="font-display text-base font-bold text-white"
+                        >
+                          Cierra tu sesión antes de salir
+                        </h3>
+                        <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
+                          Por seguridad, no puedes salir de Admin Studio manteniendo tu usuario activo. Si continúas, se cerrará tu sesión y se limpiarán las credenciales temporales.
+                        </p>
+                      </div>
+                    </div>
+
+                    {hasUnsavedChanges && (
+                      <div className="mt-4 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
+                        Tienes cambios sin guardar o un editor abierto. Si sales ahora, se descartarán.
+                      </div>
+                    )}
+
+                    <div className="mt-6 flex flex-col-reverse gap-2.5 sm:flex-row sm:justify-end">
+                      <button
+                        type="button"
+                        disabled={isLoggingOut}
+                        onClick={() => setShowExitConfirm(false)}
+                        className="cadco-btn-secondary min-h-[42px] px-4 py-2 text-xs disabled:opacity-50"
+                      >
+                        Seguir en Admin Studio
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isLoggingOut}
+                        onClick={() => void handleSecureLogout()}
+                        className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl border border-rose-500/40 bg-rose-500/20 px-4 py-2 text-xs font-semibold text-rose-200 transition hover:bg-rose-500/30 disabled:opacity-50"
+                      >
+                        <LogOut className="h-3.5 w-3.5" />
+                        {isLoggingOut ? 'Cerrando sesión...' : 'Cerrar sesión y salir'}
+                      </button>
+                    </div>
+                  </motion.div>
+                </motion.div>
+              )}
+            </AnimatePresence>
           </DialogPanel>
         )}
       </div>

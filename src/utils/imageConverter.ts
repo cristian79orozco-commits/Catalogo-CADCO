@@ -17,6 +17,11 @@ export function convertImageToWebp(
   quality = 0.84
 ): Promise<WebpConversionResult> {
   return new Promise((resolve, reject) => {
+    const allowedMimes = new Set(['image/jpeg', 'image/png', 'image/webp']);
+    if (file.type && !allowedMimes.has(file.type)) {
+      reject(new Error('Formato de imagen no permitido. Usa JPG, PNG o WebP.'));
+      return;
+    }
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('No se pudo leer el archivo de imagen.'));
     reader.onload = () => {

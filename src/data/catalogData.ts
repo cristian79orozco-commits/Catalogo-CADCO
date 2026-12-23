@@ -47,7 +47,6 @@ export const DEFAULT_BRAND_CONFIG: BrandConfig = {
     '¿Te interesa desarrollar un proyecto de diseño CAD, documentación técnica o prepararte para las certificaciones oficiales CSWA / CSWP? Escríbeme directamente.',
   contactEmail: 'cristian79orozco@gmail.com',
   whatsappNumber: '',
-  adminPin: 'CADCO2026',
   sectionCopy: DEFAULT_SECTION_COPY,
 };
 

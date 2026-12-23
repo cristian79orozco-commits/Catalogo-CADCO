@@ -14,6 +14,7 @@ import {
   seedSnapshotToSupabase,
   signInAdminWithSupabase,
   signOutAdminFromSupabase,
+  subscribeToAdminAuthChanges,
   subscribeToCatalogRealtime,
   syncTrainingTracksInSupabase,
   upsertBrandConfigInSupabase,
@@ -21,6 +22,14 @@ import {
   upsertProjectInSupabase,
   upsertTrainingTrackInSupabase,
 } from '../services/catalogService';
+import {
+  clearAdminUrlMarker,
+  purgeLegacyLocalSecrets,
+  sanitizeBrandConfig,
+  sanitizeCertificate,
+  sanitizeProject,
+  sanitizeTrack,
+} from '../utils/security';
 import type {
   BrandConfig,
   CatalogCategory,
@@ -30,7 +39,6 @@ import type {
 } from '../types';
 
 const STORAGE_KEY = 'cadco_catalog_storage_v2';
-const GH_TOKEN_KEY = 'cadco_owner_gh_token';
 const GH_REPO = 'cristian79orozco-commits/Catalogo-CADCO';
 
 export type CatalogViewTab = 'portfolio' | 'certificates' | 'training' | 'contact';
@@ -47,15 +55,23 @@ function loadInitialSnapshot(): PersistedSnapshot {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<PersistedSnapshot>;
+      const projects = Array.isArray(parsed.projects) && parsed.projects.length
+        ? parsed.projects.map(sanitizeProject)
+        : CATALOG_PROJECTS;
+      const certificates = Array.isArray(parsed.certificates)
+        ? parsed.certificates.map(sanitizeCertificate)
+        : DEFAULT_DIGITAL_CERTIFICATES;
+      const trainingTracks = Array.isArray(parsed.trainingTracks) && parsed.trainingTracks.length
+        ? parsed.trainingTracks.map(sanitizeTrack)
+        : CERTIFICATION_TRACKS;
+      const brandConfig = parsed.brandConfig && typeof parsed.brandConfig === 'object'
+        ? { ...DEFAULT_BRAND_CONFIG, ...sanitizeBrandConfig(parsed.brandConfig) }
+        : DEFAULT_BRAND_CONFIG;
       return {
-        projects: parsed.projects?.length ? parsed.projects : CATALOG_PROJECTS,
-        certificates: parsed.certificates ?? DEFAULT_DIGITAL_CERTIFICATES,
-        trainingTracks: parsed.trainingTracks?.length
-          ? parsed.trainingTracks
-          : CERTIFICATION_TRACKS,
-        brandConfig: parsed.brandConfig
-          ? { ...DEFAULT_BRAND_CONFIG, ...parsed.brandConfig }
-          : DEFAULT_BRAND_CONFIG,
+        projects,
+        certificates,
+        trainingTracks,
+        brandConfig,
       };
     }
   } catch {
@@ -71,7 +87,14 @@ function loadInitialSnapshot(): PersistedSnapshot {
 
 function saveSnapshot(snapshot: PersistedSnapshot) {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot));
+    const cleanSnapshot: PersistedSnapshot = {
+      ...snapshot,
+      brandConfig: {
+        ...DEFAULT_BRAND_CONFIG,
+        ...sanitizeBrandConfig(snapshot.brandConfig),
+      },
+    };
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(cleanSnapshot));
   } catch {
     // Ignore quota errors
   }
@@ -182,9 +205,10 @@ interface CatalogState extends PersistedSnapshot {
   openAdminModal: () => void;
   closeAdminModal: () => void;
   initAdminSession: () => Promise<void>;
+  subscribeAuthChanges: () => () => void;
   loginAdminWithSupabase: (email: string, password: string) => Promise<boolean>;
   authenticateAdmin: (pin: string) => boolean;
-  logoutAdmin: () => void;
+  logoutAdmin: () => Promise<void>;
   setGithubToken: (token: string) => void;
   publishLiveToGitHub: () => Promise<void>;
   syncLocalToSupabase: () => Promise<void>;
@@ -226,13 +250,8 @@ export const useCatalogStore = create<CatalogState>((set, get) => ({
   authError: null,
   syncError: null,
   hasRemoteData: false,
-  githubToken: (() => {
-    try {
-      return localStorage.getItem(GH_TOKEN_KEY) ?? '';
-    } catch {
-      return '';
-    }
-  })(),
+  // Security: GitHub PAT is stored in-memory only and wiped on logout / tab close
+  githubToken: '',
 
   setActiveView: (activeView) => set({ activeView }),
   setSelectedCategory: (selectedCategory) => set({ selectedCategory }),
@@ -323,13 +342,15 @@ export const useCatalogStore = create<CatalogState>((set, get) => ({
         const s = get();
         if (!s.isAdminAuthenticated) {
           const next: PersistedSnapshot = {
-            projects: remote.projects,
-            certificates: remote.certificates ?? s.certificates,
-            trainingTracks: remote.trainingTracks?.length
-              ? remote.trainingTracks
+            projects: remote.projects.map(sanitizeProject),
+            certificates: Array.isArray(remote.certificates)
+              ? remote.certificates.map(sanitizeCertificate)
+              : s.certificates,
+            trainingTracks: Array.isArray(remote.trainingTracks) && remote.trainingTracks.length
+              ? remote.trainingTracks.map(sanitizeTrack)
               : s.trainingTracks,
-            brandConfig: remote.brandConfig
-              ? { ...s.brandConfig, ...remote.brandConfig }
+            brandConfig: remote.brandConfig && typeof remote.brandConfig === 'object'
+              ? { ...s.brandConfig, ...sanitizeBrandConfig(remote.brandConfig) }
               : s.brandConfig,
           };
           saveSnapshot(next);
@@ -356,7 +377,10 @@ export const useCatalogStore = create<CatalogState>((set, get) => ({
   },
 
   openAdminModal: () => set({ isAdminOpen: true, authError: null }),
-  closeAdminModal: () => set({ isAdminOpen: false, authError: null }),
+  closeAdminModal: () => {
+    clearAdminUrlMarker();
+    set({ isAdminOpen: false, authError: null });
+  },
 
   initAdminSession: async () => {
     if (!isSupabaseConfigured) return;
@@ -369,6 +393,20 @@ export const useCatalogStore = create<CatalogState>((set, get) => ({
     } catch {
       set({ isAdminAuthenticated: false, adminEmail: null });
     }
+  },
+
+  subscribeAuthChanges: () => {
+    if (!isSupabaseConfigured) return () => {};
+    return subscribeToAdminAuthChanges(() => {
+      clearAdminUrlMarker();
+      set({
+        isAdminAuthenticated: false,
+        adminEmail: null,
+        isAdminOpen: false,
+        githubToken: '',
+        authError: null,
+      });
+    });
   },
 
   loginAdminWithSupabase: async (email, password) => {
@@ -393,21 +431,21 @@ export const useCatalogStore = create<CatalogState>((set, get) => ({
     }
   },
 
-  authenticateAdmin: (pin) => {
-    if (isSupabaseConfigured) return false;
-    const valid = pin.trim() === get().brandConfig.adminPin;
-    if (valid) set({ isAdminAuthenticated: true });
-    return valid;
-  },
+  // Security: hardcoded client-side PIN login is permanently disabled (fail-closed)
+  authenticateAdmin: () => false,
 
-  logoutAdmin: () => {
-    void signOutAdminFromSupabase();
+  logoutAdmin: async () => {
+    clearAdminUrlMarker();
+    purgeLegacyLocalSecrets();
     set({
       isAdminAuthenticated: false,
       adminEmail: null,
       isAdminOpen: false,
+      githubToken: '',
       authError: null,
+      syncError: null,
     });
+    await signOutAdminFromSupabase();
   },
 
   syncLocalToSupabase: async () => {
@@ -432,21 +470,20 @@ export const useCatalogStore = create<CatalogState>((set, get) => ({
   },
 
   setGithubToken: (token) => {
-    try {
-      localStorage.setItem(GH_TOKEN_KEY, token.trim());
-    } catch {
-      // Ignore
-    }
+    // Kept strictly in memory (never persisted to localStorage)
     set({ githubToken: token.trim() });
   },
 
   publishLiveToGitHub: async () => {
     const s = get();
+    if (!s.isAdminAuthenticated) {
+      throw new Error('Debes iniciar sesión como administrador para publicar.');
+    }
     if (!s.githubToken) {
       throw new Error('Ingresa tu Token de GitHub en la pestaña "Publicar en Vivo".');
     }
-    // Strip adminPin from public catalog-live.json for security!
-    const publicBrand = { ...s.brandConfig, adminPin: DEFAULT_BRAND_CONFIG.adminPin };
+    // Strip any deprecated adminPin before publishing public catalog-live.json
+    const publicBrand = sanitizeBrandConfig(s.brandConfig);
     const payload = JSON.stringify(
       {
         projects: s.projects,
@@ -689,14 +726,21 @@ export const useCatalogStore = create<CatalogState>((set, get) => ({
   importSnapshot: (snapshot) => {
     const s = get();
     const next: PersistedSnapshot = {
-      projects: snapshot.projects?.length ? snapshot.projects : s.projects,
-      certificates: snapshot.certificates ?? s.certificates,
-      trainingTracks: snapshot.trainingTracks?.length
-        ? snapshot.trainingTracks
-        : s.trainingTracks,
-      brandConfig: snapshot.brandConfig
-        ? { ...s.brandConfig, ...snapshot.brandConfig }
-        : s.brandConfig,
+      projects:
+        Array.isArray(snapshot.projects) && snapshot.projects.length
+          ? snapshot.projects.map(sanitizeProject)
+          : s.projects,
+      certificates: Array.isArray(snapshot.certificates)
+        ? snapshot.certificates.map(sanitizeCertificate)
+        : s.certificates,
+      trainingTracks:
+        Array.isArray(snapshot.trainingTracks) && snapshot.trainingTracks.length
+          ? snapshot.trainingTracks.map(sanitizeTrack)
+          : s.trainingTracks,
+      brandConfig:
+        snapshot.brandConfig && typeof snapshot.brandConfig === 'object'
+          ? { ...s.brandConfig, ...sanitizeBrandConfig(snapshot.brandConfig) }
+          : s.brandConfig,
     };
     saveSnapshot(next);
     set({ ...next, syncError: null });

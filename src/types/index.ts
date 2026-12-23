@@ -123,7 +123,8 @@ export interface BrandConfig {
   contactSubtitle: string;
   contactEmail: string;
   whatsappNumber: string;
-  adminPin: string;
+  /** @deprecated Removed for security. Admin auth uses Supabase Auth + RLS exclusively. */
+  adminPin?: string;
   heroCadFile?: CustomCadFile;
   heroVideoFile?: HeroVideoFile;
   heroShowcaseMode?: HeroShowcaseMode;

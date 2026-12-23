@@ -400,7 +400,7 @@ export const ProjectInspectorModal: React.FC<ProjectInspectorModalProps> = ({ pr
                 <a
                   href={projectWhatsappUrl}
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                   className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-[#5bb5b9] px-4 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-[#4ea5a9]"
                 >
                   <MessageCircle className="h-4 w-4" />
