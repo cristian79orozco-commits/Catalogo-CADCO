@@ -313,3 +313,64 @@ CREATE POLICY "Admin delete cadco-media"
   FOR DELETE
   TO authenticated
   USING (bucket_id = 'cadco-media' AND public.is_cadco_admin());
+
+-- 9. Heartbeat automático (keep-alive) con escritura controlada para evitar pausa de 7 días
+--    Guarda una sola fila ('default') y solo permite actualizarla como máximo cada 6 horas
+--    vía RPC SECURITY DEFINER (mantiene el blindaje Zero-Trust sin exponer datos ni escrituras libres).
+CREATE TABLE IF NOT EXISTS public.system_heartbeat (
+  id text PRIMARY KEY DEFAULT 'default' CHECK (id = 'default'),
+  last_ping_at timestamptz NOT NULL DEFAULT now(),
+  ping_count bigint NOT NULL DEFAULT 1
+);
+
+INSERT INTO public.system_heartbeat (id, last_ping_at, ping_count)
+VALUES ('default', now(), 1)
+ON CONFLICT (id) DO NOTHING;
+
+ALTER TABLE public.system_heartbeat ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "No direct writes on system_heartbeat" ON public.system_heartbeat;
+CREATE POLICY "No direct writes on system_heartbeat"
+  ON public.system_heartbeat
+  FOR ALL
+  TO anon, authenticated
+  USING (false)
+  WITH CHECK (false);
+
+CREATE OR REPLACE FUNCTION public.ping_keep_alive()
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_row public.system_heartbeat%ROWTYPE;
+BEGIN
+  UPDATE public.system_heartbeat
+  SET last_ping_at = now(),
+      ping_count = ping_count + 1
+  WHERE id = 'default'
+    AND last_ping_at < now() - interval '6 hours'
+  RETURNING * INTO v_row;
+
+  IF NOT FOUND THEN
+    SELECT * INTO v_row FROM public.system_heartbeat WHERE id = 'default';
+    RETURN jsonb_build_object(
+      'ok', true,
+      'updated', false,
+      'last_ping_at', v_row.last_ping_at,
+      'ping_count', v_row.ping_count
+    );
+  END IF;
+
+  RETURN jsonb_build_object(
+    'ok', true,
+    'updated', true,
+    'last_ping_at', v_row.last_ping_at,
+    'ping_count', v_row.ping_count
+  );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.ping_keep_alive() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.ping_keep_alive() TO anon, authenticated;

@@ -2,33 +2,87 @@ name: Keep Supabase Active
 
 on:
   schedule:
-    # Ejecuta cada 3 días a las 08:00 UTC para evitar la pausa automática por 7 días de inactividad
-    - cron: '0 8 */3 * *'
+    # Ejecuta 2 veces al día (07:17 y 19:17 UTC) en minutos fuera de pico para
+    # mantener actividad real constante en Postgres y evitar la pausa por 7 días.
+    - cron: '17 7,19 * * *'
+  push:
+    branches: ['main']
+    paths:
+      - '.github/workflows/keep-supabase-alive.yml'
   workflow_dispatch:
 
 jobs:
   ping-supabase:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - name: Ping Supabase REST API
+      - name: Ping Supabase PostgreSQL tables and heartbeat
         env:
           SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           SUPABASE_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
         run: |
+          set -euo pipefail
+
+          if [ -z "${SUPABASE_URL}" ] || [ -z "${SUPABASE_KEY}" ]; then
+            echo "Error: Faltan los secrets VITE_SUPABASE_URL o VITE_SUPABASE_ANON_KEY."
+            exit 1
+          fi
+
           BASE_URL="${SUPABASE_URL%/rest/v1/}"
           BASE_URL="${BASE_URL%/rest/v1}"
           BASE_URL="${BASE_URL%/}"
 
-          HTTP_CODE=$(curl --silent --show-error --output /tmp/supabase_ping.json --write-out "%{http_code}" \
-            "${BASE_URL}/rest/v1/brand_config?select=id&limit=1" \
-            -H "apikey: ${SUPABASE_KEY}" \
-            -H "Authorization: Bearer ${SUPABASE_KEY}")
+          # Claves nuevas sb_publishable_ / sb_secret_ NO son JWT: se envían solo en apikey.
+          # Authorization: Bearer solo aplica a claves legacy en formato JWT (eyJ...).
+          AUTH_ARGS=(-H "apikey: ${SUPABASE_KEY}")
+          case "${SUPABASE_KEY}" in
+            eyJ*)
+              AUTH_ARGS+=(-H "Authorization: Bearer ${SUPABASE_KEY}")
+              ;;
+          esac
 
-          echo "Supabase ping HTTP status: ${HTTP_CODE}"
-          cat /tmp/supabase_ping.json
+          TABLES=(
+            "brand_config?select=id,updated_at&limit=1"
+            "catalog_projects?select=id&limit=1"
+            "digital_certificates?select=id&limit=1"
+            "training_tracks?select=code&limit=1"
+          )
+
+          for endpoint in "${TABLES[@]}"; do
+            HTTP_CODE=$(curl --silent --show-error --retry 3 --retry-delay 5 --max-time 30 \
+              --output /tmp/supabase_ping.json --write-out "%{http_code}" \
+              "${BASE_URL}/rest/v1/${endpoint}" \
+              "${AUTH_ARGS[@]}" \
+              -H "Cache-Control: no-cache")
+
+            echo "GET /rest/v1/${endpoint} -> HTTP ${HTTP_CODE}"
+            cat /tmp/supabase_ping.json
+            echo ""
+
+            if [ "${HTTP_CODE}" -lt 200 ] || [ "${HTTP_CODE}" -ge 300 ]; then
+              echo "Error: Supabase ping falló en ${endpoint} con código ${HTTP_CODE}"
+              exit 1
+            fi
+          done
+
+          # Escritura real opcional vía RPC SECURITY DEFINER (se activa automáticamente
+          # cuando ejecutes la sección 9 de supabase/schema.sql en el SQL Editor).
+          RPC_CODE=$(curl --silent --show-error --max-time 30 \
+            --output /tmp/supabase_heartbeat.json --write-out "%{http_code}" \
+            -X POST "${BASE_URL}/rest/v1/rpc/ping_keep_alive" \
+            "${AUTH_ARGS[@]}" \
+            -H "Content-Type: application/json" \
+            -H "Cache-Control: no-cache" \
+            -d '{}')
+
+          echo "POST /rest/v1/rpc/ping_keep_alive -> HTTP ${RPC_CODE}"
+          cat /tmp/supabase_heartbeat.json
           echo ""
 
-          if [ "${HTTP_CODE}" -lt 200 ] || [ "${HTTP_CODE}" -ge 300 ]; then
-            echo "Error: Supabase ping falló con código ${HTTP_CODE}"
-            exit 1
+          if [ "${RPC_CODE}" -ge 200 ] && [ "${RPC_CODE}" -lt 300 ]; then
+            echo "Heartbeat de escritura registrado correctamente en Postgres."
+          elif [ "${RPC_CODE}" -eq 404 ]; then
+            echo "Info: RPC ping_keep_alive aún no creada en Supabase (opcional; las 4 lecturas diarias ya pasaron)."
+          else
+            echo "Advertencia: RPC ping_keep_alive devolvió HTTP ${RPC_CODE}."
           fi
