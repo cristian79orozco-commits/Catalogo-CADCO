@@ -29,16 +29,21 @@
   }
 }
 
-/* CAD Blueprint Grid Background harmonized with CADCO logo tones */
+/* Obsidian Studio Lighting background harmonized with CADCO logo tones */
 .bg-cad-grid {
   background-color: #050608;
   background-image:
-    radial-gradient(ellipse 80% 50% at 50% -10%, rgba(93, 184, 187, 0.08), transparent 65%),
-    linear-gradient(to right, rgba(93, 184, 187, 0.048) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(93, 184, 187, 0.048) 1px, transparent 1px),
-    linear-gradient(to right, rgba(93, 184, 187, 0.1) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(93, 184, 187, 0.1) 1px, transparent 1px);
-  background-size: 100% 100%, 24px 24px, 24px 24px, 120px 120px, 120px 120px;
+    radial-gradient(ellipse 75% 45% at 50% -12%, rgba(93, 184, 187, 0.14), transparent 65%),
+    radial-gradient(circle at 88% 28%, rgba(33, 35, 47, 0.45), transparent 45%),
+    radial-gradient(circle at 12% 78%, rgba(93, 184, 187, 0.06), transparent 42%),
+    linear-gradient(180deg, #070a0f 0%, #050608 45%, #040507 100%);
+  background-attachment: scroll;
+}
+
+@media (min-width: 1024px) {
+  .bg-cad-grid {
+    background-attachment: fixed;
+  }
 }
 
 /* Protected technical media defaults (disables selection, drag & native callouts) */

@@ -4,6 +4,9 @@ import { useCatalogStore } from '../../store/useCatalogStore';
 import { buildSafeMailtoHref } from '../../utils/security';
 import { buildGeneralQuoteMessage, buildWhatsAppUrl } from '../../utils/whatsapp';
 
+const MAX_CONTACT_NAME_LENGTH = 120;
+const MAX_CONTACT_MESSAGE_LENGTH = 1000;
+
 export const ContactSection: React.FC = () => {
   const brandConfig = useCatalogStore((s) => s.brandConfig);
   const trainingTracks = useCatalogStore((s) => s.trainingTracks);
@@ -76,6 +79,7 @@ export const ContactSection: React.FC = () => {
               </label>
               <input
                 type="text"
+                maxLength={MAX_CONTACT_NAME_LENGTH}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="Ej. Industrias Alfa / Estudiante"
@@ -112,6 +116,7 @@ export const ContactSection: React.FC = () => {
             </label>
             <textarea
               rows={4}
+              maxLength={MAX_CONTACT_MESSAGE_LENGTH}
               value={message}
               onChange={(e) => setMessage(e.target.value)}
               placeholder="Describe brevemente tu pieza, ensamble, tolerancias o nivel actual en SolidWorks..."

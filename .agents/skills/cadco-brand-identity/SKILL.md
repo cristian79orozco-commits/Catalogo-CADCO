@@ -37,7 +37,7 @@ Todos los colores principales están declarados en `src/index.css` bajo `:root` 
 | **Panel Elevado** | `--cadco-panel: #11161f` | Paneles internos, modales (`AdminStudioModal`, `ProjectInspectorModal`) y bloques de especificaciones. |
 | **Teal Técnico CADCO** | `--cadco-teal: #5bb5b9` | Color de marca principal: CTAs primarios, badges destacados, selección de texto, bordes activos y acentos de ingeniería. |
 | **Teal Brillante (Acento)** | `--cadco-teal-bright: #2dd4bf` | Estados de foco intenso, indicadores activos, métricas clave y detalles de alta visibilidad. |
-| **Borde Técnico** | `--cadco-border: rgba(91, 181, 185, 0.18)` / `border-white/10` | Líneas divisorias sutiles, contornos de cards y rejilla `.bg-cad-grid` (24px / 120px). |
+| **Borde Técnico** | `--cadco-border: rgba(91, 181, 185, 0.18)` / `border-white/10` | Líneas divisorias sutiles, contornos de cards e iluminación ambiental sutil en `.bg-cad-grid` (*Obsidian Studio Lighting*). |
 | **Texto Principal / Secundario** | `#f1f5f9` (`text-slate-100`) / `#94a3b8` (`text-slate-400`) | Lectura principal de alta legibilidad sobre fondos oscuros y descripciones técnicas. |
 
 **Regla de uso:** Usar **Teal (`#5bb5b9`)** exclusivamente para CTAs primarios, estados activos y elementos técnicos clave (códigos de proyecto, etiquetas `Destacado`). Mantener **Obsidian (`#050608`)** y **Superficie (`#0b0e13`)** como base dominante.
@@ -105,7 +105,7 @@ Seguir exactamente los patrones establecidos en `src/components/catalog/ProjectC
 ## 7. Estilo de Imágenes y Visuales Técnicos
 
 - **Iluminación y Contraste:** Renderizados CAD 3D y capturas técnicas con alto contraste sobre fondos oscuros (`#070a0f`), resaltando aristas metálicas, chaflanes, roscas y acabados industriales.
-- **Textura:** Superficies mecanizadas, mallas poligonales, planos 2D con cotas y simbología GD&T, y rejilla de coordenadas `.bg-cad-grid`.
+- **Textura:** Superficies mecanizadas, mallas poligonales, planos 2D con cotas y simbología GD&T sobre fondo *Obsidian Studio Lighting* (`.bg-cad-grid`, sin rejilla).
 - **Composición:** Encuadre limpio y centrado (`TechnicalVisual`, `R3FCadViewer`) sin ruido decorativo que compita con la geometría de la pieza o la legibilidad del plano.
 
 ---

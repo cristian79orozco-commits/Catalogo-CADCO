@@ -4,6 +4,13 @@
  */
 
 const DEFAULT_COUNTRY_CODE = '57';
+export const MAX_WHATSAPP_MESSAGE_LENGTH = 1500;
+
+function truncateMessage(value: string, maxLength: number): string {
+  const trimmed = value.trim();
+  if (trimmed.length <= maxLength) return trimmed;
+  return Array.from(trimmed).slice(0, maxLength).join('').trimEnd();
+}
 
 /**
  * Normaliza un número de teléfono al formato requerido por `https://wa.me/<digits>`.
@@ -78,7 +85,7 @@ export function buildWhatsAppUrl(
   const digits = normalizeWhatsAppNumber(rawNumber);
   if (!digits) return null;
 
-  const cleanMessage = message?.trim();
+  const cleanMessage = message ? truncateMessage(message, MAX_WHATSAPP_MESSAGE_LENGTH) : '';
   if (!cleanMessage) {
     return `https://wa.me/${digits}`;
   }
