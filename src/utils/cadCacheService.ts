@@ -1,4 +1,5 @@
 import type { CatalogProject, CustomCadFile } from '../types';
+import { parseOcctBufferToOvModel } from './occtSafeParser';
 
 export interface CadDownloadProgress {
   loadedBytes: number;
@@ -685,76 +686,79 @@ export async function compileCadFileToGlbDetailed(
       };
     }
 
+    let ovModel: unknown;
     if (isOcctCadFile(cadFile)) {
-      onStage?.('Verificando motor CAD (WASM)…');
-      await ensureOcctRuntimeReachable(12_000, signal);
-    }
-
-    onStage?.('Cargando motor CAD (WASM)…');
-    const OV = await import('online-3d-viewer');
-    if (signal?.aborted) {
-      return { result: null, error: 'Operación cancelada.' };
-    }
-
-    const file = new File([buffer], fileName, { type: 'application/octet-stream' });
-    const inputFiles = OV.InputFilesFromFileObjects([file]);
-
-    onStage?.('Procesando sólidos y generando malla 3D…');
-    const ovModel = await new Promise<unknown>((resolve, reject) => {
-      let settled = false;
-      const importer = new OV.Importer();
-      const settings = new OV.ImportSettings();
-
-      const cleanup = () => {
-        clearTimeout(timer);
-        signal?.removeEventListener('abort', onAbort);
-      };
-
-      const settleResolve = (val: unknown) => {
-        if (settled) return;
-        settled = true;
-        cleanup();
-        resolve(val);
-      };
-
-      const settleReject = (err: Error) => {
-        if (settled) return;
-        settled = true;
-        cleanup();
-        reject(err);
-      };
-
-      const onAbort = () => {
-        settleReject(new Error('Optimización cancelada por el usuario.'));
-      };
-
-      const timer = setTimeout(() => {
-        settleReject(
-          new Error(
-            'La conversión CAD tardó demasiado (máx. 45 s). Reintenta o exporta la pieza como .GLB / .STL desde SolidWorks.'
-          )
-        );
-      }, timeoutMs);
-
-      signal?.addEventListener('abort', onAbort, { once: true });
-
-      try {
-        importer.ImportFiles(inputFiles, settings, {
-          onLoadStart: () => {},
-          onFileListProgress: () => {},
-          onFileLoadProgress: () => {},
-          onImportStart: () => {},
-          onSelectMainFile: (_names: string[], selectFile: (index: number) => void) => selectFile(0),
-          onImportSuccess: (result: { model: unknown }) => settleResolve(result.model),
-          onImportError: (err?: { message?: string | null }) =>
-            settleReject(new Error(err?.message || 'No se pudo procesar el archivo CAD.')),
-        });
-      } catch (err) {
-        settleReject(
-          err instanceof Error ? err : new Error('No se pudo iniciar el importador CAD.')
-        );
+      ovModel = await parseOcctBufferToOvModel(buffer, fileName, onStage, {
+        timeoutMs,
+        signal,
+      });
+    } else {
+      onStage?.('Cargando motor CAD…');
+      const OV = await import('online-3d-viewer');
+      if (signal?.aborted) {
+        return { result: null, error: 'Operación cancelada.' };
       }
-    });
+
+      const file = new File([buffer], fileName, { type: 'application/octet-stream' });
+      const inputFiles = OV.InputFilesFromFileObjects([file]);
+
+      onStage?.('Procesando sólidos y generando malla 3D…');
+      ovModel = await new Promise<unknown>((resolve, reject) => {
+        let settled = false;
+        const importer = new OV.Importer();
+        const settings = new OV.ImportSettings();
+
+        const cleanup = () => {
+          clearTimeout(timer);
+          signal?.removeEventListener('abort', onAbort);
+        };
+
+        const settleResolve = (val: unknown) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          resolve(val);
+        };
+
+        const settleReject = (err: Error) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          reject(err);
+        };
+
+        const onAbort = () => {
+          settleReject(new Error('Optimización cancelada por el usuario.'));
+        };
+
+        const timer = setTimeout(() => {
+          settleReject(
+            new Error(
+              'La conversión CAD tardó demasiado (máx. 45 s). Reintenta o exporta la pieza como .GLB / .STL desde SolidWorks.'
+            )
+          );
+        }, timeoutMs);
+
+        signal?.addEventListener('abort', onAbort, { once: true });
+
+        try {
+          importer.ImportFiles(inputFiles, settings, {
+            onLoadStart: () => {},
+            onFileListProgress: () => {},
+            onFileLoadProgress: () => {},
+            onImportStart: () => {},
+            onSelectMainFile: (_names: string[], selectFile: (index: number) => void) => selectFile(0),
+            onImportSuccess: (result: { model: unknown }) => settleResolve(result.model),
+            onImportError: (err?: { message?: string | null }) =>
+              settleReject(new Error(err?.message || 'No se pudo procesar el archivo CAD.')),
+          });
+        } catch (err) {
+          settleReject(
+            err instanceof Error ? err : new Error('No se pudo iniciar el importador CAD.')
+          );
+        }
+      });
+    }
 
     if (signal?.aborted) {
       return { result: null, error: 'Operación cancelada.' };

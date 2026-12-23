@@ -10,8 +10,10 @@ import {
   getCachedGlb,
   getGlbFileName,
   getMemoryGlbSync,
+  isOcctCadFile,
   saveCachedGlb,
 } from '../../utils/cadCacheService';
+import { parseOcctBufferToOvModel } from '../../utils/occtSafeParser';
 
 import {
   applyStudioToneMapping,
@@ -218,8 +220,24 @@ export const CustomCadFileViewer: React.FC<CustomCadFileViewerProps> = ({
         const alreadyGlb = getGlbFileName(cadFile.name).toLowerCase() === cadFile.name.toLowerCase();
         if (alreadyGlb) {
           void saveCachedGlb(cadFile, rawBuffer);
+          loadBufferIntoViewer(rawBuffer, cadFile.name || 'modelo.glb', 'raw-cad', false);
+          return;
         }
-        loadBufferIntoViewer(rawBuffer, cadFile.name || 'modelo.step', 'raw-cad', !alreadyGlb);
+        if (isOcctCadFile(cadFile)) {
+          setPhase('parsing');
+          const ovModel = await parseOcctBufferToOvModel(rawBuffer, cadFile.name || 'modelo.step');
+          if (disposed) return;
+          const glbBuffer = await exportOvModelToGlb(ovModel);
+          if (disposed) return;
+          if (!glbBuffer) {
+            throw new Error('No se pudo convertir el modelo CAD.');
+          }
+          void saveCachedGlb(cadFile, glbBuffer);
+          setPhase('visualizing');
+          loadBufferIntoViewer(glbBuffer, getGlbFileName(cadFile.name), 'raw-cad', false);
+          return;
+        }
+        loadBufferIntoViewer(rawBuffer, cadFile.name || 'modelo.stl', 'raw-cad', true);
       } catch {
         if (disposed) return;
         setErrorMessage('No se pudo cargar la vista 3D. Verifica tu conexión e inténtalo nuevamente.');

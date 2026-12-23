@@ -1,7 +1,6 @@
 import * as OV from 'online-3d-viewer';
 import type { CustomCadFile } from '../types';
 import {
-  ensureOcctRuntimeReachable,
   exportOvModelToGlb,
   fetchFastGlbWithCache,
   fetchRawCadWithCache,
@@ -13,6 +12,7 @@ import {
   isOcctCadFile,
   saveCachedGlb,
 } from './cadCacheService';
+import { parseOcctBufferToOvModel } from './occtSafeParser';
 
 type StudioFace = 'posx' | 'negx' | 'posy' | 'negy' | 'posz' | 'negz';
 
@@ -340,17 +340,37 @@ async function renderOffscreenPreviewDetailed(
     };
   }
 
-  if (!resolved.fromGlb && isOcctCadFile(cadFile)) {
+  let renderBuffer = resolved.buffer;
+  let renderFileName = resolved.fileName;
+  let renderFromGlb = resolved.fromGlb;
+
+  if (!renderFromGlb && isOcctCadFile(cadFile)) {
     try {
-      onStage?.('Verificando motor CAD (WASM)…');
-      await ensureOcctRuntimeReachable(12_000, signal);
+      const ovModel = await parseOcctBufferToOvModel(
+        renderBuffer,
+        renderFileName,
+        onStage,
+        { timeoutMs: options?.timeoutMs ?? 45_000, signal }
+      );
+      onStage?.('Empaquetando geometría para portada 3D…');
+      const glbBuffer = await exportOvModelToGlb(ovModel);
+      if (!glbBuffer) {
+        return {
+          blob: null,
+          error: 'No se pudo empaquetar la geometría .STEP/.IGES a .GLB para la portada.',
+        };
+      }
+      await saveCachedGlb(cadFile, glbBuffer);
+      renderBuffer = glbBuffer;
+      renderFileName = getGlbFileName(cadFile.name);
+      renderFromGlb = true;
     } catch (err) {
       return {
         blob: null,
         error:
           err instanceof Error
             ? err.message
-            : 'No se pudo cargar el motor CAD (.STEP/.IGES).',
+            : 'No se pudo procesar el modelo .STEP/.IGES.',
       };
     }
   }
@@ -399,7 +419,7 @@ async function renderOffscreenPreviewDetailed(
     viewer.SetEnvironmentMapSettings(new OV.EnvironmentSettings(getStudioEnvironmentUrls(), false));
 
     modelLoader = new OV.ThreeModelLoader();
-    const file = new File([resolved.buffer], resolved.fileName, {
+    const file = new File([renderBuffer], renderFileName, {
       type: 'application/octet-stream',
     });
     const inputFiles = OV.InputFilesFromFileObjects([file]);
@@ -408,7 +428,7 @@ async function renderOffscreenPreviewDetailed(
     settings.defaultLineColor = new OV.RGBColor(51, 65, 85);
 
     const activeViewer = viewer;
-    const timeoutMs = options?.timeoutMs ?? (resolved.fromGlb ? 18_000 : 45_000);
+    const timeoutMs = options?.timeoutMs ?? (renderFromGlb ? 18_000 : 45_000);
 
     return await new Promise<CapturePreviewDetailedResult>((resolve) => {
       let settled = false;
@@ -431,7 +451,7 @@ async function renderOffscreenPreviewDetailed(
         () =>
           done({
             blob: null,
-            error: resolved.fromGlb
+            error: renderFromGlb
               ? 'La renderización de la portada 3D tardó demasiado.'
               : 'Tiempo agotado al procesar el modelo .STEP/.IGES (máx. 45 s). Genera primero el GLB rápido o exporta como .GLB/.STL.',
           }),
@@ -447,7 +467,7 @@ async function renderOffscreenPreviewDetailed(
         onModelFinished: (importResult: { model?: unknown }, threeObject: unknown) => {
           try {
             // Single-pass optimization: cache compiled GLB from the already-parsed model
-            if (!resolved.fromGlb && !cadFile.fastGlbUrl && importResult?.model) {
+            if (!renderFromGlb && !cadFile.fastGlbUrl && importResult?.model) {
               void exportOvModelToGlb(importResult.model).then((glbBuffer) => {
                 if (glbBuffer) {
                   void saveCachedGlb(cadFile, glbBuffer);
